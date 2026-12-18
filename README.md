@@ -77,3 +77,4 @@ The previous single-page tracker is kept as [`legacy.html`](legacy.html). Its da
 | `js/ocr/`, `js/scan-store.js`, `vendor/` | Prescription scanner: image clean-up, reading contract, medicine catalogue, review/import rules, bundled Anthropic SDK |
 | `js/ui/` | Screens |
 | `tests/` | `required.test.js` (the 14 acceptance tests), `units.test.js`, `clinical.test.js`, `scan.test.js`, `e2e/` |
+| `opd-tracker/` | Standalone OPD tracker: a single offline HTML file with an embedded Google Sheet sync script, plus its code review (`REVIEW.md`) |

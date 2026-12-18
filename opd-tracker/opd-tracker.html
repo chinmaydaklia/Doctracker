@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OPD Tracker</title>
+<meta name="claude:search" content="A simple mobile OPD tracker for a doctor who sees patients at several places. Add places with a default fee, start a session, log each patient with vitals, diagnosis and prescription, and see patient count and fees per place for the day or month. Works offline with optional Google Sheet sync.">
+<meta name="theme-color" content="#0b5d63">
+<style>
+:root{color-scheme:light;--bg:#eef6f9;--card:#fff;--ink:#06222e;--mut:#4f6b75;--line:#d3e4ea;--pri:#0b5d63;--priInk:#fff;--acc:#ff2e7e;--bad:#b3261e}
+@supports (color:light-dark(#000,#fff)){:root{color-scheme:light dark;--bg:light-dark(#eef6f9,#081b22);--card:light-dark(#fff,#0f2a33);--ink:light-dark(#06222e,#e4f2f6);--mut:light-dark(#4f6b75,#9bb8c2);--line:light-dark(#d3e4ea,#1f3f4a);--pri:light-dark(#0b5d63,#3fb6b0);--priInk:light-dark(#fff,#04201f);--acc:#ff2e7e;--bad:light-dark(#b3261e,#ff8a80)}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:76px}
+header{position:sticky;top:0;z-index:5;background:var(--pri);color:var(--priInk);display:flex;align-items:center;gap:10px;padding:10px 14px}
+header h1{font-size:19px;margin:0;flex:1;letter-spacing:.2px}
+#syncChip{border:0;border-radius:20px;padding:6px 12px;font:600 13px system-ui;background:rgba(255,255,255,.18);color:inherit}
+#syncChip.err{background:var(--acc);color:#fff}
+#syncChip[hidden]{display:none}
+main{max-width:720px;margin:0 auto;padding:14px}
+nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);z-index:5}
+nav button{border:0;background:none;color:var(--mut);font:600 13px system-ui;padding:10px 4px 12px;min-height:56px}
+nav button.on{color:var(--pri);box-shadow:inset 0 3px 0 var(--pri)}
+nav b{display:block;font-size:20px;line-height:1.1}
+h2{font-size:22px;margin:4px 0 12px;line-height:1.2}
+h3{font-size:16px;margin:18px 0 8px;color:var(--mut);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 12px}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px;font-weight:600}
+input,select,textarea{width:100%;font:16px system-ui;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-height:46px}
+textarea{min-height:70px;resize:vertical}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid color-mix(in srgb,var(--pri) 45%,transparent);outline-offset:1px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:11px 16px;min-height:46px;font:600 15px system-ui;cursor:pointer;text-decoration:none}
+.btn.pri{background:var(--pri);color:var(--priInk);border-color:var(--pri)}
+.btn.wa{background:#1f9d55;color:#fff;border-color:#1f9d55}
+.btn.bad{color:var(--bad)}
+.btn.big{width:100%;font-size:17px;min-height:54px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1 1 auto}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:8px 0 14px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.stat b{display:block;font-size:32px;line-height:1.1}
+.stat span{color:var(--mut);font-size:13px}
+.stat.money b{color:var(--pri)}
+.list{list-style:none;margin:0;padding:0}
+.list li{border-bottom:1px solid var(--line);padding:11px 2px;display:flex;gap:10px;align-items:center;cursor:pointer}
+.list li:last-child{border-bottom:0}
+.list .main{flex:1}
+.list .sub{color:var(--mut);font-size:13px}
+.list .fee{font-weight:700;white-space:nowrap}
+.muted{color:var(--mut);font-size:14px}
+.note{background:color-mix(in srgb,var(--acc) 12%,var(--card));border:1px solid color-mix(in srgb,var(--acc) 40%,var(--line));border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:14px}
+.info{background:color-mix(in srgb,var(--pri) 10%,var(--card));border:1px solid color-mix(in srgb,var(--pri) 35%,var(--line));border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:14px}
+.rx{border:1px solid var(--line);border-radius:12px;padding:8px;margin-bottom:8px}
+.rxt{display:flex;gap:6px;align-items:flex-start;margin-bottom:6px}
+.rxb{flex:1;position:relative;min-width:0}
+.rxf{margin:-2px 2px 6px;font-size:13px}
+.rxf:empty{display:none}
+.rxg{display:flex;gap:6px;margin-bottom:6px}
+.rxg>input{flex:1;min-width:0}
+.rx input,.rx select,#mdRx input,#mdRx select{padding:10px 8px}
+.mn{display:flex;gap:4px}
+.mn button{width:48px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;min-height:46px;font:700 15px system-ui;line-height:1.1;padding:2px}
+.mn button small{display:block;font:400 10px system-ui}
+.mn button.on{background:var(--pri);color:var(--priInk);border-color:var(--pri)}
+.dur{display:flex;gap:4px;width:152px;flex:none}
+.dur input{width:58px;flex:none}
+.dur select{flex:1;min-width:0}
+.sugg{position:absolute;left:0;right:0;top:100%;z-index:5;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.sugg:empty{display:none}
+.sugg li{padding:9px 10px}
+.x{border:0;background:none;color:var(--bad);font-size:22px;min-height:46px}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;min-height:46px;font:600 15px system-ui}
+.seg button.on{background:var(--pri);color:var(--priInk);border-color:var(--pri)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line)}
+td.n,th.n{text-align:right}
+tfoot td{font-weight:700;border-bottom:0}
+.sum{white-space:pre-wrap;font-size:15px}
+#toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;max-width:90vw}
+#toast.on{opacity:1}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:30}
+#modal.on{display:flex}
+#modal .box{background:var(--card);border-radius:16px 16px 0 0;padding:18px;width:100%;max-width:520px}
+#print{display:none}
+.results li{cursor:pointer}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:2px 10px;font-size:12px;color:var(--mut)}
+@media (prefers-reduced-motion:reduce){#toast{transition:none}}
+@media print{
+  @page{size:A5;margin:10mm}
+  body{background:#fff;color:#000;padding:0}
+  body>*:not(#print){display:none!important}
+  #print{display:block;font:12pt/1.4 Georgia,"Times New Roman",serif;color:#000}
+  #print .ph{border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}
+  #print .ph b{font-size:15pt}
+  #print .pl{display:flex;justify-content:space-between;gap:10px;margin:6px 0}
+  #print .rxh{font-size:18pt;font-weight:700;margin:8px 0 2px}
+  #print ol{margin:4px 0 10px;padding-left:22px}
+  #print li{margin-bottom:5px}
+  #print .pf{font-size:10.5pt;font-style:italic}
+  #print .sig{margin-top:36px;text-align:right}
+}
+</style>
+</head>
+<body>
+<header><h1>OPD Tracker</h1><button id="syncChip" hidden data-act="syncnow"></button></header>
+<main id="app"><p class="muted">Loading…</p></main>
+<nav id="nav">
+  <button data-nav="today"><b>⌂</b>Today</button>
+  <button data-nav="patients"><b>☰</b>Patients</button>
+  <button data-nav="reports"><b>₹</b>Reports</button>
+  <button data-nav="more"><b>⋯</b>More</button>
+</nav>
+<div id="toast" role="status"></div>
+<div id="modal"><div class="box" id="modalBox"></div></div>
+<div id="print"></div>
+<datalist id="doseList"></datalist><datalist id="timeList"></datalist><datalist id="instList"></datalist>
+<datalist id="dxList"></datalist>
+<input type="file" id="restoreFile" accept=".json,application/json" hidden>
+<input type="file" id="medFile" accept=".xlsx,.csv,.tsv,.txt" hidden>
+<script type="text/plain" id="gas">// OPD Tracker sync script for Google Sheets.
+// Paste this into Extensions > Apps Script of a PRIVATE Google Sheet, then Deploy > New deployment > Web app
+// (Execute as: Me, Who has access: Anyone). Keep the Sheet unshared and the key secret.
+// Medicines: you can type or paste rows into the Medicines tab (brand, formula, strength, dose,
+// timing, duration, instructions; leave id and the other first columns blank). They reach the app on its next sync.
+// Editing those cells, or typing TRUE under deleted, also reaches the app.
+var KEY = '__KEY__';
+var TABS = {
+  places:    ['name', 'fee', 'header'],
+  patients:  ['name', 'age', 'sex', 'phone'],
+  visits:    ['date', 'time', 'placeName', 'name', 'age', 'sex', 'phone', 'dx', 'fee'],
+  sessions:  ['date', 'placeName', 'startedAt', 'endedAt'],
+  medicines: ['brand', 'formula', 'strength', 'dose', 'timing', 'duration', 'instructions']
+};
+var NAMES = { places: 'Places', patients: 'Patients', visits: 'Visits', sessions: 'Sessions', medicines: 'Medicines' };
+var BASE = ['id', 'updatedAt', 'seq', 'deleted'];
+
+function doGet() { return out({ ok: true, app: 'opd-tracker' }); }
+
+function doPost(e) {
+  var body;
+  try { body = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad request' }); }
+  if (!body || body.key !== KEY) return out({ ok: false, error: 'wrong key' });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var props = PropertiesService.getScriptProperties();
+    var seq = Number(props.getProperty('seq') || 0);
+    Object.keys(TABS).forEach(function (k) { tab(ss, k); });
+    seq = sheetMedicines(ss, seq);
+    var byKind = {};
+    (body.changes || []).forEach(function (c) {
+      if (c && TABS[c.k] && c.r && c.r.id) (byKind[c.k] = byKind[c.k] || []).push(c.r);
+    });
+    Object.keys(byKind).forEach(function (k) {
+      var sh = tab(ss, k);
+      var width = BASE.length + TABS[k].length + 1;
+      var data = sh.getDataRange().getValues();
+      var idx = {};
+      for (var i = 1; i < data.length; i++) idx[String(data[i][0])] = i;
+      var fresh = [];
+      byKind[k].forEach(function (r) {
+        var row = idx[String(r.id)];
+        var cur = row !== undefined ? data[row] : null;
+        if (cur && Number(cur[1]) >= Number(r.updatedAt)) return;
+        seq++;
+        var vals = [String(r.id), Number(r.updatedAt) || 0, seq, r.deleted ? true : false]
+          .concat(TABS[k].map(function (f) { return cell(view(k, r, f)); }))
+          .concat([JSON.stringify(r)]);
+        if (cur && cur.fresh) { cur.splice(0, cur.length); vals.forEach(function (v) { cur.push(v); }); cur.fresh = true; }
+        else if (cur) { sh.getRange(row + 1, 1, 1, width).setValues([vals]); data[row] = vals; }
+        else { vals.fresh = true; data.push(vals); idx[String(r.id)] = data.length - 1; fresh.push(vals); }
+      });
+      if (fresh.length) sh.getRange(sh.getLastRow() + 1, 1, fresh.length, width).setValues(fresh.map(function (v) { return v.slice(); }));
+    });
+    props.setProperty('seq', String(seq));
+
+    var since = Number(body.since) || 0, rows = [];
+    Object.keys(TABS).forEach(function (k) {
+      var sh = ss.getSheetByName(NAMES[k]);
+      if (!sh) return;
+      var data = sh.getDataRange().getValues();
+      var jc = BASE.length + TABS[k].length;
+      for (var i = 1; i < data.length; i++) {
+        var s = Number(data[i][2]);
+        if (s > since) { try { rows.push({ k: k, s: s, r: JSON.parse(data[i][jc]) }); } catch (x) {} }
+      }
+    });
+    rows.sort(function (a, b) { return a.s - b.s; });
+    var more = false;
+    if (rows.length > 1500) { rows = rows.slice(0, 1500); more = true; }
+    return out({ ok: true, seq: more ? rows[rows.length - 1].s : seq, more: more,
+      rows: rows.map(function (x) { return { k: x.k, r: x.r }; }) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Readable cell for a field; medicines show timing and duration as text.
+var UNIT = { d: ['day', 'days'], w: ['week', 'weeks'], m: ['month', 'months'] };
+function view(k, r, f) {
+  if (k !== 'medicines') return r[f];
+  if (f === 'brand') return r.name;
+  if (f === 'timing') return [r.freq, r.freqx].filter(function (x) { return x; }).join(', ') || (/^[01]-[01]-[01]$/.test(r.dose || '') && r.freq === undefined ? r.dose : '');
+  if (f === 'duration') {
+    var d = r.dur !== undefined ? String(r.dur) : String(r.days || '');
+    if (!d) return '';
+    var u = UNIT[r.durU] || UNIT.d;
+    return Number(d) === 1 ? d + ' ' + u[0] : d + ' ' + u[1];
+  }
+  if (f === 'instructions') return r.inst;
+  return r[f];
+}
+function plain(v) { return v === null || v === undefined ? '' : String(v).replace(/^'/, '').trim(); }
+// Pick up medicines typed, pasted or edited in the Medicines tab.
+function sheetMedicines(ss, seq) {
+  var k = 'medicines', sh = ss.getSheetByName(NAMES[k]);
+  if (!sh) return seq;
+  var width = BASE.length + TABS[k].length + 1, jc = width - 1, now = Date.now(), dirty = false;
+  var data = sh.getDataRange().getValues();
+  if (data.length < 2) return seq;
+  for (var i = 1; i < data.length; i++) {
+    var row = data[i].slice(0, width);
+    while (row.length < width) row.push('');
+    data[i] = row;
+    var cells = {};
+    TABS[k].forEach(function (f, j) { cells[f] = plain(row[BASE.length + j]); });
+    var old = null;
+    try { old = row[jc] ? JSON.parse(row[jc]) : null; } catch (x) {}
+    var del = row[3] === true || /^true$/i.test(plain(row[3]));
+    if (!old) {
+      if (!cells.brand) continue;
+      old = { id: plain(row[0]) || ('s' + now.toString(36) + i + Math.random().toString(36).slice(2, 8)), name: '', deleted: false };
+    } else {
+      var same = !del === !old.deleted && TABS[k].every(function (f) { return plain(view(k, old, f)) === cells[f]; });
+      if (same) continue;
+    }
+    var r = fromCells(old, cells);
+    r.deleted = del; r.updatedAt = now; seq++;
+    data[i] = [r.id, now, seq, del].concat(TABS[k].map(function (f) { return cell(view(k, r, f)); })).concat([JSON.stringify(r)]);
+    dirty = true;
+  }
+  if (dirty) sh.getRange(1, 1, data.length, width).setValues(data.map(function (row, i) {
+    if (i) return row;
+    var h = row.slice(0, width); while (h.length < width) h.push(''); return h;
+  }));
+  return seq;
+}
+function fromCells(old, c) {
+  var r = JSON.parse(JSON.stringify(old));
+  delete r.days;
+  r.name = c.brand; r.formula = c.formula; r.strength = c.strength; r.dose = c.dose; r.inst = c.instructions;
+  var t = c.timing.split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+  r.freq = t.length && /^[01]-[01]-[01]$/.test(t[0].replace(/\s/g, '')) ? t.shift().replace(/\s/g, '') : '';
+  r.freqx = t.join(', ');
+  var m = /^(\d+(?:\.\d+)?)\s*([a-z]*)/i.exec(c.duration);
+  if (m) { r.dur = m[1]; var u = m[2].toLowerCase().charAt(0); r.durU = u === 'w' ? 'w' : u === 'm' ? 'm' : 'd'; }
+  else { r.dur = c.duration; r.durU = 'd'; }
+  return r;
+}
+
+function tab(ss, k) {
+  var sh = ss.getSheetByName(NAMES[k]);
+  if (!sh) {
+    sh = ss.insertSheet(NAMES[k]);
+    sh.getRange(1, 1, 1, BASE.length + TABS[k].length + 1).setValues([BASE.concat(TABS[k]).concat(['json'])]);
+    sh.setFrozenRows(1);
+    // Medicines are typed by hand too: keep those cells as plain text so 1-0-1 is not read as a date.
+    if (k === 'medicines') sh.getRange(1, BASE.length + 1, sh.getMaxRows(), TABS[k].length).setNumberFormat('@');
+  }
+  return sh;
+}
+
+function cell(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string' && /^[=+\-@]/.test(v)) return "'" + v;
+  return v;
+}
+
+function out(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+</script>
+<script>
+{
+'use strict';
+const KINDS=['places','patients','visits','sessions','medicines'];
+const S={};KINDS.forEach(k=>S[k]=new Map());
+let meta={doctor:{},sync:{},active:null,lastBackup:0};
+let view='today',P=null,form=null,syncing=false,syncErr='',syncTimer=null;
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const app=$('#app');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const pad=n=>String(n).padStart(2,'0');
+const dstr=(d=new Date())=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const tstr=(d=new Date())=>pad(d.getHours())+':'+pad(d.getMinutes());
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const nice=s=>{if(!s)return'';const[y,m,d]=s.split('-');return (+d)+' '+MON[m-1]+' '+y};
+const money=n=>'₹'+(Number(n)||0).toLocaleString('en-IN');
+const live=k=>[...S[k].values()].filter(r=>!r.deleted);
+const num=v=>{const n=parseFloat(v);return isNaN(n)?0:n};
+function normPhone(p){let d=String(p||'').replace(/\D/g,'');if(d.length===11&&d[0]==='0')d=d.slice(1);if(d.length===10)d='91'+d;return d}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2600)}
+
+/* ---------- storage ---------- */
+const DBX={mode:'mem',db:null,
+  async open(){
+    try{
+      if(!window.indexedDB)throw new Error('no idb');
+      this.db=await new Promise((res,rej)=>{const r=indexedDB.open('opd-tracker',1);
+        r.onupgradeneeded=()=>{const d=r.result;[...KINDS,'meta'].forEach(k=>{if(!d.objectStoreNames.contains(k))d.createObjectStore(k,{keyPath:'id'})})};
+        r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'))});
+      this.mode='idb';
+    }catch(e){try{localStorage.setItem('opd_t','1');localStorage.removeItem('opd_t');this.mode='ls'}catch(e2){this.mode='mem'}}
+  },
+  async all(k){
+    if(this.mode==='idb')return new Promise((res,rej)=>{const q=this.db.transaction(k).objectStore(k).getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
+    if(this.mode==='ls'){try{return JSON.parse(localStorage.getItem('opd_'+k)||'[]')}catch(e){return[]}}
+    return[];
+  },
+  async put(k,recs){
+    if(!recs.length)return;
+    if(this.mode==='idb')return new Promise((res,rej)=>{const tx=this.db.transaction(k,'readwrite');const st=tx.objectStore(k);recs.forEach(r=>st.put(r));tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)});
+    if(this.mode==='ls'){const arr=k==='meta'?Object.entries(meta).map(([id,v])=>({id,v})):[...S[k].values()];
+      try{localStorage.setItem('opd_'+k,JSON.stringify(arr))}catch(e){toast('Phone storage is full. Download a backup.')}}
+  }
+};
+function saveMeta(){return DBX.put('meta',Object.entries(meta).map(([id,v])=>({id,v})))}
+function put(k,rec){
+  if(!rec.id)rec.id=uid();
+  rec.updatedAt=Math.max(Date.now(),(rec.updatedAt||0)+1);rec._d=1;rec.deleted=!!rec.deleted;
+  S[k].set(rec.id,rec);scheduleSync();return DBX.put(k,[rec]);
+}
+function remove(k,id){const r=S[k].get(id);if(r){r.deleted=true;return put(k,r)}}
+async function applyRemote(list){
+  const by={};
+  for(const {k,r} of list){
+    if(!S[k]||!r||!r.id)continue;
+    const loc=S[k].get(r.id);
+    if(!loc||(!loc._d&&r.updatedAt>=loc.updatedAt)||r.updatedAt>loc.updatedAt){const c={...r};delete c._d;S[k].set(c.id,c);(by[k]=by[k]||[]).push(c)}
+  }
+  for(const k in by)await DBX.put(k,by[k]);
+  return Object.values(by).reduce((a,b)=>a+b.length,0);
+}
+const pending=()=>KINDS.reduce((n,k)=>n+[...S[k].values()].filter(r=>r._d).length,0);
+
+/* ---------- lookups ---------- */
+const place=id=>S.places.get(id);
+const placesLive=()=>live('places').sort((a,b)=>a.name.localeCompare(b.name));
+const visitsOf=f=>live('visits').filter(f);
+const sumFee=vs=>vs.reduce((a,v)=>a+num(v.fee),0);
+function lastVisit(pid,exceptId){return visitsOf(v=>v.patientId===pid&&v.id!==exceptId).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time))[0]}
+/* ---------- prescription lines ---------- */
+const TIMES=[['Morning','सुबह'],['Afternoon','दोपहर'],['Night','रात']];
+const HI={'sos':'ज़रूरत पड़ने पर','when needed':'ज़रूरत पड़ने पर','at bedtime':'सोते समय','bedtime':'सोते समय','every 4 hours':'हर 4 घंटे','every 6 hours':'हर 6 घंटे','every 8 hours':'हर 8 घंटे','every 12 hours':'हर 12 घंटे','once a day':'दिन में एक बार','once a week':'हफ़्ते में एक बार','alternate days':'एक दिन छोड़कर','before food':'खाने से पहले','after food':'खाने के बाद','empty stomach':'खाली पेट','with food':'खाने के साथ','with milk':'दूध के साथ','with water':'पानी के साथ'};
+const OTHER_TIMES=['SOS','At bedtime','Every 6 hours','Every 8 hours','Every 12 hours','Once a week','Alternate days'];
+const INSTS=['Before food','After food','Empty stomach','With food','With milk'];
+const DOSES=['1 tab','½ tab','2 tab','1 cap','5 ml','10 ml','15 ml','1 sachet','1 puff','2 drops','Apply'];
+const UNITS={d:['day','days','दिन','दिन'],w:['week','weeks','हफ़्ता','हफ़्ते'],m:['month','months','महीना','महीने']};
+const PAT=/^\s*[01]\s*-\s*[01]\s*-\s*[01]\s*$/;
+function normRx(r={}){ // older lines were {med,dose,days}; older list entries {name,dose,days}
+  const o={med:String(r.med||r.name||'').trim(),formula:r.formula||'',strength:r.strength||'',dose:r.dose||'',freq:r.freq||'',freqx:r.freqx||'',dur:String(r.dur??''),durU:UNITS[r.durU]?r.durU:'d',inst:r.inst||''};
+  if(r.freq===undefined&&r.freqx===undefined){if(PAT.test(o.dose)){o.freq=o.dose.replace(/\s/g,'');o.dose=''}if(!o.dur&&r.days)o.dur=String(r.days)}
+  return o;
+}
+const hiOf=s=>HI[String(s||'').trim().toLowerCase()]||'';
+const bi=s=>{s=String(s||'').trim();if(!s)return '';const h=hiOf(s);return h?s+' '+h:s};
+function patHi(p){if(!PAT.test(p||''))return '';const b=p.replace(/\s/g,'').split('-');return TIMES.filter((t,i)=>b[i]==='1').map(t=>t[1]).join('-')}
+function durText(r){const d=String(r.dur||'').trim();if(!d)return '';const n=parseFloat(d);if(isNaN(n)||String(n)!==d)return d;const u=UNITS[r.durU]||UNITS.d,one=n===1;return `${d} ${one?u[0]:u[1]} ${d} ${one?u[2]:u[3]}`}
+function freqText(r){const h=patHi(r.freq);return [h&&r.freq.replace(/\s/g,'')+' '+h,bi(r.freqx)].filter(Boolean).join(', ')}
+function rxLine(r){return [r.dose,freqText(r),bi(r.inst),durText(r)].filter(Boolean).join(' · ')}
+function formulaLine(f,s){f=String(f||'').trim();s=String(s||'').trim();if(!s)return f;if(!f)return s;
+  const fa=f.split('+').map(x=>x.trim()),sa=s.split('+').map(x=>x.trim());
+  return fa.length>1&&fa.length===sa.length?fa.map((x,i)=>x+' '+sa[i]).join(' + '):f+' '+s}
+function medBook(){
+  const m=new Map();
+  visitsOf(()=>true).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).forEach(v=>(v.rx||[]).forEach(r=>{r=normRx(r);if(r.med)m.set(r.med.toLowerCase(),r)}));
+  live('medicines').forEach(x=>{const r=normRx(x);if(r.med)m.set(r.med.toLowerCase(),r)});
+  return m;
+}
+function rxFields(r){ // dose, timing, duration and instructions; used by prescription lines and the medicine list
+  const p=PAT.test(r.freq||'')?r.freq.replace(/\s/g,'').split('-'):[];
+  return `<div class="rxg"><input class="rxd" list="doseList" placeholder="Dose" value="${esc(r.dose)}" autocomplete="off" aria-label="Dose">
+  <div class="mn">${TIMES.map((t,i)=>`<button type="button" class="${p[i]==='1'?'on':''}" data-act="mn" aria-pressed="${p[i]==='1'}" aria-label="${t[0]}">${t[0][0]}<small>${t[1]}</small></button>`).join('')}</div></div>
+  <div class="rxg"><input class="rxo" list="timeList" placeholder="Other timing" value="${esc(r.freqx)}" autocomplete="off" aria-label="Other timing">
+  <div class="dur"><input class="rxn" inputmode="numeric" placeholder="For" value="${esc(r.dur)}" aria-label="Duration"><select class="rxu" aria-label="Duration unit">${Object.entries(UNITS).map(([k,u])=>`<option value="${k}"${r.durU===k?' selected':''}>${u[1]}</option>`).join('')}</select></div></div>
+  <input class="rxi" list="instList" placeholder="Instructions, e.g. after food" value="${esc(r.inst)}" autocomplete="off" aria-label="Instructions">`;
+}
+function readRxFields(el){const q=s=>el.querySelector(s);const b=[...el.querySelectorAll('.mn button')].map(x=>x.classList.contains('on')?'1':'0');
+  return{dose:q('.rxd').value.trim(),freq:b.includes('1')?b.join('-'):'',freqx:q('.rxo').value.trim(),dur:q('.rxn').value.trim(),durU:q('.rxu').value,inst:q('.rxi').value.trim()}}
+function readRxRow(el){const m=el.querySelector('.rxm'),v=m.value.trim(),same=v===m.dataset.pick;return{med:v,formula:same?m.dataset.f:'',strength:same?m.dataset.s:'',...readRxFields(el)}}
+const setOn=(b,on)=>{b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))};
+function fillRx(row,m){
+  const q=s=>row.querySelector(s),inp=q('.rxm');
+  inp.value=m.med;inp.dataset.f=m.formula||'';inp.dataset.s=m.strength||'';inp.dataset.pick=m.med;q('.rxf').textContent=formulaLine(m.formula,m.strength);
+  if(!q('.rxd').value)q('.rxd').value=m.dose||'';
+  const btns=[...row.querySelectorAll('.mn button')];
+  if(!btns.some(b=>b.classList.contains('on'))&&!q('.rxo').value){const p=PAT.test(m.freq||'')?m.freq.replace(/\s/g,'').split('-'):[];btns.forEach((b,i)=>setOn(b,p[i]==='1'));q('.rxo').value=m.freqx||''}
+  if(!q('.rxn').value){q('.rxn').value=m.dur||'';q('.rxu').value=m.durU||'d'}
+  if(!q('.rxi').value)q('.rxi').value=m.inst||'';
+  q('.sugg').innerHTML='';
+}
+/* ---------- import medicines from Excel or CSV ---------- */
+async function inflateRaw(u8){const ds=new DecompressionStream('deflate-raw'),w=ds.writable.getWriter();w.write(u8);w.close();
+  const rd=ds.readable.getReader(),parts=[];let n=0;for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length}
+  const o=new Uint8Array(n);let p=0;parts.forEach(x=>{o.set(x,p);p+=x.length});return o}
+function unzip(buf){
+  const u=new Uint8Array(buf),dv=new DataView(u.buffer,u.byteOffset,u.byteLength),files={},td=new TextDecoder();
+  let e=u.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error('zip');
+  let p=dv.getUint32(e+16,true);const cnt=dv.getUint16(e+10,true);
+  for(let i=0;i<cnt;i++){const method=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true);
+    const name=td.decode(u.subarray(p+46,p+46+nl)),st=off+30+dv.getUint16(off+26,true)+dv.getUint16(off+28,true);
+    files[name]={method,data:u.subarray(st,st+cs)};p+=46+nl+xl+cl}
+  return files}
+async function xlsxRows(buf){
+  const f=unzip(buf),xml=t=>new DOMParser().parseFromString(t,'application/xml');
+  const get=async n=>{const x=n&&f[n];if(!x)return null;return new TextDecoder().decode(x.method===8?await inflateRaw(x.data):x.data)};
+  let path=null;const wb=await get('xl/workbook.xml'),rels=await get('xl/_rels/workbook.xml.rels');
+  if(wb&&rels){const s1=xml(wb).getElementsByTagName('sheet')[0],rid=s1&&s1.getAttribute('r:id');
+    const rel=[...xml(rels).getElementsByTagName('Relationship')].find(r=>r.getAttribute('Id')===rid);
+    if(rel){const t=rel.getAttribute('Target');path=t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,'')}}
+  const sx=await get(path)||await get('xl/worksheets/sheet1.xml')||await get(Object.keys(f).find(n=>/^xl\/worksheets\/[^/]+\.xml$/.test(n)));
+  if(!sx)throw new Error('sheet');
+  const sst=await get('xl/sharedStrings.xml');
+  const shared=sst?[...xml(sst).getElementsByTagName('si')].map(si=>[...si.getElementsByTagName('t')].map(t=>t.textContent).join('')):[];
+  return [...xml(sx).getElementsByTagName('row')].map(r=>{const row=[];
+    [...r.getElementsByTagName('c')].forEach(c=>{const ref=(c.getAttribute('r')||'').replace(/\d/g,'');const col=ref?ref.split('').reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0)-1:row.length;
+      const t=c.getAttribute('t'),v=c.getElementsByTagName('v')[0];
+      row[col]=t==='s'?(shared[+(v&&v.textContent)]??''):t==='inlineStr'?[...c.getElementsByTagName('t')].map(x=>x.textContent).join(''):(v?v.textContent:'')});
+    return Array.from(row,x=>x??'')});
+}
+function csvRows(text){
+  text=text.replace(/^\uFEFF/,'');const first=text.split('\n')[0],sep=(first.split('\t').length>first.split(',').length)?'\t':',';
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===sep){row.push(f);f=''}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}else f+=c}
+  if(f||row.length){row.push(f);rows.push(row)}return rows}
+const COLS={name:/^(brand|name|medicine|drug|product|item)/,formula:/^(formula|composition|generic|salt|content)/,strength:/^(strength|amount|mg)/,dose:/^dose/,timing:/^(timing|frequency|freq|when)/,duration:/^(duration|days)/,inst:/^(instruction|special|advice|how)/};
+function medsFromRows(rows){
+  rows=rows.filter(r=>r.some(c=>String(c??'').trim()));if(!rows.length)return[];
+  const h=rows[0].map(c=>String(c??'').trim().toLowerCase()),map={};
+  Object.entries(COLS).forEach(([k,re])=>{const i=h.findIndex((x,j)=>re.test(x)&&!Object.values(map).includes(j));if(i>=0)map[k]=i});
+  let body=rows.slice(1);if(map.name===undefined){Object.assign(map,{name:0,formula:1,strength:2});body=rows}
+  return body.map(r=>{const g=k=>map[k]===undefined?'':String(r[map[k]]??'').trim();
+    const o={name:g('name'),formula:g('formula'),strength:g('strength'),dose:g('dose'),inst:g('inst')};
+    if(map.timing!==undefined){const t=g('timing').split(',').map(x=>x.trim()).filter(Boolean);o.freq=t.length&&PAT.test(t[0])?t.shift().replace(/\s/g,''):'';o.freqx=t.join(', ')}
+    if(map.duration!==undefined){const m=/^(\d+(?:\.\d+)?)\s*([a-z]*)/i.exec(g('duration'));if(m){o.dur=m[1];const u=m[2].toLowerCase()[0];o.durU=u==='w'?'w':u==='m'?'m':'d'}else{o.dur=g('duration');o.durU='d'}}
+    return o}).filter(o=>o.name);
+}
+async function parseMedFile(name,buf){
+  const u=new Uint8Array(buf);
+  const rows=u[0]===0x50&&u[1]===0x4b?await xlsxRows(buf):csvRows(new TextDecoder().decode(u));
+  return medsFromRows(rows);
+}
+function planImport(list){ // changes nothing; works out what an import would do
+  const by=new Map(live('medicines').map(m=>[normRx(m).med.toLowerCase(),m])),staged=new Map();let add=0,upd=0;
+  for(const o of list){const k=o.name.toLowerCase(),cur=by.get(k),prev=staged.get(k)||cur,set={};
+    Object.entries(o).forEach(([f,v])=>{if(v!==''&&v!==undefined)set[f]=v});
+    const r=normRx(prev||{}),base={name:r.med||o.name,formula:r.formula,strength:r.strength,dose:r.dose,freq:r.freq,freqx:r.freqx,dur:r.dur,durU:r.durU,inst:r.inst};
+    const next={...base,...set};
+    if(!staged.has(k)&&cur&&cur.freq!==undefined&&JSON.stringify(next)===JSON.stringify(base))continue;
+    if(!staged.has(k)){if(cur)upd++;else add++}
+    staged.set(k,{id:cur?cur.id:(staged.get(k)?.id||uid()),...next})}
+  return{out:[...staged.values()],add,upd}}
+async function importMeds(list){
+  const {out,add,upd}=planImport(list),now=Date.now(),recs=out.map(n=>{const r={...(S.medicines.get(n.id)||{}),...n};delete r.days;
+    r.updatedAt=Math.max(now,(r.updatedAt||0)+1);r._d=1;r.deleted=false;S.medicines.set(r.id,r);return r});
+  await DBX.put('medicines',recs);if(recs.length)scheduleSync();return{add,upd}}
+function suggestMeds(inp){
+  const row=inp.closest('.rx'),box=row.querySelector('.sugg'),v=inp.value.trim(),q=v.toLowerCase();
+  if(v!==inp.dataset.pick){inp.dataset.f='';inp.dataset.s='';inp.dataset.pick='';row.querySelector('.rxf').textContent=''}
+  const book=medBook(),hit=book.get(q);
+  if(hit){fillRx(row,hit);return}
+  if(q.length<2){box.innerHTML='';return}
+  const res=[...book.entries()].filter(([k,m])=>k.includes(q)||m.formula.toLowerCase().includes(q))
+    .sort((a,b)=>(b[0].startsWith(q)-a[0].startsWith(q))||a[0].localeCompare(b[0])).slice(0,6);
+  box.innerHTML=res.map(([k,m])=>`<li data-act="pickmed" data-k="${esc(k)}"><div class="main"><b>${esc(m.med)}</b><div class="sub">${esc(formulaLine(m.formula,m.strength))}</div></div></li>`).join('');
+}
+function fillLists(){
+  const opts=a=>a.map(x=>`<option value="${esc(x)}">`).join('');
+  $('#doseList').innerHTML=opts(DOSES);$('#timeList').innerHTML=opts(OTHER_TIMES);$('#instList').innerHTML=opts(INSTS);
+  const dx=new Set();visitsOf(v=>v.dx).forEach(v=>dx.add(v.dx.trim()));
+  $('#dxList').innerHTML=[...dx].slice(-300).map(d=>`<option value="${esc(d)}">`).join('');
+}
+function activeSession(){const s=meta.active&&S.sessions.get(meta.active);return s&&!s.deleted&&!s.endedAt&&s.date===dstr()?s:null}
+
+/* ---------- navigation ---------- */
+function go(v,p,replace){view=v;P=p??null;form=null;
+  const st={v,p:P};try{replace?history.replaceState(st,'','#'+v):history.pushState(st,'','#'+v)}catch(e){}
+  render();window.scrollTo(0,0)}
+addEventListener('popstate',e=>{const st=e.state||{v:'today'};view=st.v;P=st.p??null;form=null;render()});
+function render(){
+  const tab={today:'today',session:'today',visitForm:'today',visit:'today',patients:'patients',patient:'patients',reports:'reports'}[view]||'more';
+  $$('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.nav===tab));
+  (V[view]||V.today)();
+  renderChip();
+}
+
+/* ---------- views ---------- */
+const V={};
+const placeOptions=sel=>placesLive().map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}</option>`).join('');
+
+V.today=()=>{
+  const ps=placesLive(),today=dstr(),act=activeSession();
+  let h='';
+  if(window.self!==window.top)h+=`<div class="note">This is a preview copy. Records here may not be kept, and printing and backup files don't work. Use the offline file for real patients.</div>`;
+  const vc=live('visits').length,bk=meta.lastBackup||0,sy=meta.sync.last||0;
+  if(vc&&Date.now()-Math.max(bk,sy)>7*864e5)h+=`<div class="note">No backup or sync in the last 7 days. <button class="btn" data-act="gobackup" style="margin-top:8px">Download a backup</button></div>`;
+  if(!ps.length){
+    h+=`<h2>Add the places where you hold OPD</h2><div class="card"><p class="muted" style="margin-top:0">For example a hospital, your clinic, or a peripheral OPD. You can add more later under More.</p>
+    <label for="np_name">Place name</label><input id="np_name" placeholder="e.g. City Hospital">
+    <label for="np_fee">Default fee (₹)</label><input id="np_fee" inputmode="numeric" placeholder="e.g. 300">
+    <p style="margin:14px 0 0"><button class="btn pri big" data-act="addfirstplace">Add place</button></p></div>`;
+    app.innerHTML=h;return;
+  }
+  if(act){const vs=visitsOf(v=>v.sessionId===act.id);
+    h+=`<div class="card"><div class="muted">Session running since ${esc(act.startedAt)}</div><h2 style="margin:2px 0 6px">${esc(act.placeName)}</h2>
+    <div class="row"><span>${vs.length} patients · <b>${money(sumFee(vs))}</b></span><button class="btn pri" data-act="opensession" data-id="${esc(act.id)}">Open session</button></div></div>`;}
+  h+=`<div class="card"><label for="startPlace" style="margin-top:0">Place</label><select id="startPlace">${placeOptions(act?act.placeId:meta.lastPlace)}</select>
+  <p style="margin:12px 0 0"><button class="btn pri big" data-act="startsession">Start session</button></p></div>`;
+  const vs=visitsOf(v=>v.date===today);
+  h+=`<h3>Today, ${nice(today)}</h3><div class="stats"><div class="stat"><b id="todayCount">${vs.length}</b><span>patients</span></div><div class="stat money"><b id="todayFees">${money(sumFee(vs))}</b><span>fees collected</span></div></div>`;
+  if(vs.length){const by=groupPlace(vs);h+=`<div class="card"><table><thead><tr><th>Place</th><th class="n">Patients</th><th class="n">Fees</th></tr></thead><tbody>${by.map(r=>`<tr><td>${esc(r.name)}</td><td class="n">${r.n}</td><td class="n">${money(r.fee)}</td></tr>`).join('')}</tbody></table></div>`}
+  else h+=`<p class="muted">No patients yet today.</p>`;
+  app.innerHTML=h;
+};
+function groupPlace(vs){const m=new Map();vs.forEach(v=>{const k=v.placeId;const name=place(k)?.name||v.placeName||'Unknown';const r=m.get(k)||{name,n:0,fee:0,free:0};r.n++;r.fee+=num(v.fee);if(!num(v.fee))r.free++;m.set(k,r)});return[...m.values()].sort((a,b)=>b.n-a.n)}
+
+V.session=()=>{
+  const s=S.sessions.get(P)||activeSession();
+  if(!s){go('today',null,true);return}
+  const vs=visitsOf(v=>v.sessionId===s.id).sort((a,b)=>(b.time||'').localeCompare(a.time||''));
+  app.innerHTML=`<h2>${esc(s.placeName)}</h2><div class="muted">${nice(s.date)} · started ${esc(s.startedAt)}${s.endedAt?' · ended '+esc(s.endedAt):''}</div>
+  <div class="stats"><div class="stat"><b id="sessCount">${vs.length}</b><span>patients</span></div><div class="stat money"><b id="sessFees">${money(sumFee(vs))}</b><span>fees collected</span></div></div>
+  ${s.endedAt?'':`<button class="btn pri big" data-act="newvisit" data-id="${esc(s.id)}">+ Add patient</button>`}
+  <h3>Patients in this session</h3>
+  ${vs.length?`<ul class="list card">${vs.map(v=>`<li data-act="openvisit" data-id="${esc(v.id)}"><div class="main"><b>${esc(v.name)}</b> <span class="sub">${esc([v.age&&v.age+' y',v.sex].filter(Boolean).join(', '))}</span><div class="sub">${esc(v.time)}${v.dx?' · '+esc(v.dx):''}</div></div><span class="fee">${money(v.fee)}</span></li>`).join('')}</ul>`:'<p class="muted">No patients yet.</p>'}
+  <p>${s.endedAt?`<button class="btn" data-act="reopensession" data-id="${esc(s.id)}">Reopen session</button>`:`<button class="btn" data-act="endsession" data-id="${esc(s.id)}">End session</button>`}</p>`;
+};
+
+function rxRow(r={}){r=normRx(r);return `<div class="rx"><div class="rxt"><div class="rxb"><input class="rxm" placeholder="Medicine: brand or formula" value="${esc(r.med)}" autocomplete="off" aria-label="Medicine" data-f="${esc(r.formula)}" data-s="${esc(r.strength)}" data-pick="${esc(r.med)}"><ul class="list sugg"></ul></div><button class="x" data-act="rxdel" aria-label="Remove medicine">×</button></div><div class="rxf muted">${esc(formulaLine(r.formula,r.strength))}</div>${rxFields(r)}</div>`}
+V.visitForm=()=>{
+  // P: {sid} for new, {vid} for edit
+  const ed=P.vid?S.visits.get(P.vid):null;
+  const s=ed?S.sessions.get(ed.sessionId):S.sessions.get(P.sid);
+  const pl=place(ed?ed.placeId:s?.placeId);
+  form={vid:ed?.id||null,sid:ed?ed.sessionId:s?.id,pid:ed?.patientId||null};
+  const v=ed||{fee:pl?pl.fee:'',vitals:{},rx:[]};const vt=v.vitals||{};
+  fillLists();
+  app.innerHTML=`<h2>${ed?'Edit visit':'New patient'}</h2><div class="muted">${esc(ed?ed.placeName:s?.placeName)} · ${nice(ed?ed.date:dstr())}</div>
+  ${ed?'':`<div class="card" id="findBox" style="margin-top:12px"><label for="find" style="margin-top:0">Returning patient? Search by phone or name</label><input id="find" type="search" autocomplete="off" placeholder="Phone number or name"><ul class="list results" id="findRes"></ul></div>`}
+  <div id="lastBox"></div>
+  <div class="card">
+    <label for="f_name">Name</label><input id="f_name" value="${esc(v.name)}" autocomplete="off">
+    <div class="grid2"><div><label for="f_age">Age</label><input id="f_age" inputmode="numeric" value="${esc(v.age)}"></div>
+    <div><label>Sex</label><div class="seg" id="f_sex">${['M','F','Other'].map(x=>`<button type="button" data-sex="${x}" class="${v.sex===x?'on':''}">${x}</button>`).join('')}</div></div></div>
+    <label for="f_phone">Phone (if available)</label><input id="f_phone" type="tel" inputmode="tel" value="${esc(v.phone)}">
+    <label for="f_cc">Complaints</label><input id="f_cc" value="${esc(v.cc)}">
+  </div>
+  <div class="card"><b>Vitals</b>
+    <div class="grid3">
+      <div><label for="v_bp">BP</label><input id="v_bp" placeholder="120/80" value="${esc(vt.bp)}"></div>
+      <div><label for="v_pulse">Pulse</label><input id="v_pulse" inputmode="numeric" value="${esc(vt.pulse)}"></div>
+      <div><label for="v_spo2">SpO₂ %</label><input id="v_spo2" inputmode="numeric" value="${esc(vt.spo2)}"></div>
+      <div><label for="v_temp">Temp °F</label><input id="v_temp" inputmode="decimal" value="${esc(vt.temp)}"></div>
+      <div><label for="v_wt">Weight kg</label><input id="v_wt" inputmode="decimal" value="${esc(vt.wt)}"></div>
+      <div><label for="v_sugar">Sugar mg/dL</label><input id="v_sugar" inputmode="numeric" value="${esc(vt.sugar)}"></div>
+    </div>
+  </div>
+  <div class="card">
+    <label for="f_dx" style="margin-top:0">Diagnosis</label><input id="f_dx" list="dxList" value="${esc(v.dx)}" autocomplete="off">
+    <label>Prescription</label><div id="rxRows">${(v.rx&&v.rx.length?v.rx:[{}]).map(rxRow).join('')}</div>
+    <button class="btn" data-act="rxadd">+ Add medicine</button>
+    <label for="f_adv">Advice and notes</label><textarea id="f_adv">${esc(v.adv)}</textarea>
+  </div>
+  <div class="card"><label for="f_fee" style="margin-top:0">Fee paid (₹)</label><input id="f_fee" inputmode="numeric" value="${esc(v.fee)}"></div>
+  <button class="btn pri big" data-act="savevisit">Save</button>
+  ${ed?`<p><button class="btn bad" data-act="delvisit" data-id="${esc(ed.id)}">Delete this visit</button></p>`:''}`;
+  if(form.pid)showLast(form.pid);
+  const fi=$('#find');if(fi)fi.addEventListener('input',()=>findPatients(fi.value));
+};
+function findPatients(q){
+  const box=$('#findRes');q=q.trim().toLowerCase();const qd=q.replace(/\D/g,'');
+  if(q.length<2){box.innerHTML='';return}
+  const res=live('patients').filter(p=>(p.name||'').toLowerCase().includes(q)||(qd.length>=3&&String(p.phone||'').replace(/\D/g,'').includes(qd))).slice(0,8);
+  box.innerHTML=res.length?res.map(p=>{const lv=lastVisit(p.id);return `<li data-act="pickpatient" data-id="${esc(p.id)}"><div class="main"><b>${esc(p.name)}</b> <span class="sub">${esc([p.age&&p.age+' y',p.sex].filter(Boolean).join(', '))}</span><div class="sub">${esc(p.phone||'no phone')}${lv?' · last seen '+nice(lv.date):''}</div></div></li>`}).join(''):'<li class="muted">No match. Fill in the details below as a new patient.</li>';
+}
+function showLast(pid){
+  const lv=lastVisit(pid,form.vid);const box=$('#lastBox');
+  if(!lv){box.innerHTML='';return}
+  box.innerHTML=`<div class="info"><b>Last visit ${nice(lv.date)}</b> at ${esc(lv.placeName)}${lv.dx?'<br>Diagnosis: '+esc(lv.dx):''}${(lv.rx||[]).length?'<br>'+lv.rx.map(normRx).map(r=>esc([r.med,rxLine(r)].filter(Boolean).join(' · '))).join('<br>'):''}
+  ${(lv.rx||[]).length&&!form.vid?`<p style="margin:8px 0 0"><button class="btn" data-act="copyrx" data-id="${esc(lv.id)}">Copy last prescription</button></p>`:''}</div>`;
+}
+function readVisitForm(){
+  const g=id=>($('#'+id)?.value||'').trim();
+  const sex=$('#f_sex .on')?.dataset.sex||'';
+  const rx=$$('#rxRows .rx').map(readRxRow).filter(r=>r.med);
+  return{name:g('f_name'),age:g('f_age'),sex,phone:g('f_phone'),cc:g('f_cc'),vitals:{bp:g('v_bp'),pulse:g('v_pulse'),spo2:g('v_spo2'),temp:g('v_temp'),wt:g('v_wt'),sugar:g('v_sugar')},dx:g('f_dx'),rx,adv:g('f_adv'),fee:g('f_fee')};
+}
+async function saveVisit(){
+  const d=readVisitForm();
+  if(!d.name){toast('Please enter the patient name');$('#f_name').focus();return}
+  const fee=num(d.fee);
+  let pat=form.pid&&S.patients.get(form.pid);
+  if(!pat&&d.phone){const np=normPhone(d.phone);pat=live('patients').find(p=>p.phone&&normPhone(p.phone)===np&&p.name.trim().toLowerCase()===d.name.toLowerCase())}
+  pat=Object.assign(pat||{},{name:d.name,age:d.age,sex:d.sex,phone:d.phone});
+  await put('patients',pat);
+  let v;
+  if(form.vid){v=S.visits.get(form.vid)}
+  else{const s=S.sessions.get(form.sid);const pl=place(s.placeId);const now=new Date();
+    v={type:'opd',sessionId:s.id,placeId:s.placeId,placeName:pl?pl.name:s.placeName,date:dstr(now),time:tstr(now)}}
+  Object.assign(v,{patientId:pat.id,name:d.name,age:d.age,sex:d.sex,phone:d.phone,cc:d.cc,vitals:d.vitals,dx:d.dx,rx:d.rx,adv:d.adv,fee});
+  await put('visits',v);
+  toast('Saved');
+  go('visit',v.id,true);
+}
+
+V.visit=()=>{
+  const v=S.visits.get(P);if(!v||v.deleted){go('today',null,true);return}
+  const s=S.sessions.get(v.sessionId);const act=activeSession();
+  app.innerHTML=`<h2>${esc(v.name)}</h2><div class="muted">${esc([v.age&&v.age+' y',v.sex,v.phone].filter(Boolean).join(' · '))}</div>
+  <div class="card sum" style="margin-top:12px" id="visitSum">${esc(visitText(v,false))}</div>
+  <div class="row"><button class="btn wa" data-act="wa" data-id="${esc(v.id)}">WhatsApp</button><button class="btn" data-act="print" data-id="${esc(v.id)}">Print</button><button class="btn" data-act="editvisit" data-id="${esc(v.id)}">Edit</button></div>
+  ${act&&act.id===v.sessionId?`<p><button class="btn pri big" data-act="newvisit" data-id="${esc(act.id)}">+ Next patient</button></p>`:''}
+  ${s?`<p><button class="btn" data-act="opensession" data-id="${esc(s.id)}">Back to session</button></p>`:''}`;
+};
+function vitalsLine(vt={}){return [vt.bp&&'BP '+vt.bp,vt.pulse&&'Pulse '+vt.pulse,vt.spo2&&'SpO2 '+vt.spo2+'%',vt.temp&&'Temp '+vt.temp+'°F',vt.wt&&'Wt '+vt.wt+' kg',vt.sugar&&'Sugar '+vt.sugar+' mg/dL'].filter(Boolean).join(' · ')}
+function visitText(v,forPatient){
+  const doc=meta.doctor||{};const L=[];
+  if(forPatient){if(doc.name)L.push('*'+doc.name+'*'+(doc.degree?', '+doc.degree:''));const pl=place(v.placeId);L.push((pl&&pl.header)||v.placeName);L.push('Date: '+nice(v.date));L.push('Patient: '+[v.name,v.age&&v.age+' y',v.sex].filter(Boolean).join(', '));L.push('')}
+  else L.push(nice(v.date)+' '+(v.time||'')+' · '+v.placeName);
+  if(v.cc)L.push('Complaints: '+v.cc);
+  const vl=vitalsLine(v.vitals);if(vl)L.push(vl);
+  if(v.dx)L.push('Diagnosis: '+v.dx);
+  if((v.rx||[]).length){L.push('');L.push('Rx');v.rx.map(normRx).forEach((r,i)=>{L.push((i+1)+'. *'+r.med+'*');const f=formulaLine(r.formula,r.strength);if(f)L.push('   '+f);const ln=rxLine(r);if(ln)L.push('   '+ln)})}
+  if(v.adv){L.push('');L.push('Advice: '+v.adv)}
+  if(!forPatient)L.push('','Fee: '+money(v.fee));
+  else if(doc.phone)L.push('','Contact: '+doc.phone);
+  return L.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+function waLink(v){const ph=v.phone?normPhone(v.phone):'';return 'https://wa.me/'+ph+'?text='+encodeURIComponent(visitText(v,true))}
+function printVisit(v){
+  const doc=meta.doctor||{};const pl=place(v.placeId);
+  $('#print').innerHTML=`<div class="ph"><b>${esc(doc.name||'')}</b>${doc.degree?' '+esc(doc.degree):''}${doc.reg?'<br>Reg. No. '+esc(doc.reg):''}<br>${esc((pl&&pl.header)||v.placeName)}${doc.phone?' · '+esc(doc.phone):''}</div>
+  <div class="pl"><span><b>${esc(v.name)}</b> ${esc([v.age&&v.age+' y',v.sex].filter(Boolean).join(', '))}</span><span>${nice(v.date)}</span></div>
+  ${v.cc?`<div>Complaints: ${esc(v.cc)}</div>`:''}${vitalsLine(v.vitals)?`<div>${esc(vitalsLine(v.vitals))}</div>`:''}${v.dx?`<div><b>Diagnosis:</b> ${esc(v.dx)}</div>`:''}
+  <div class="rxh">℞</div><ol>${(v.rx||[]).map(normRx).map(r=>{const f=formulaLine(r.formula,r.strength),ln=rxLine(r);return `<li><b>${esc(r.med)}</b>${f?`<div class="pf">${esc(f)}</div>`:''}${ln?`<div>${esc(ln)}</div>`:''}</li>`}).join('')}</ol>
+  ${v.adv?`<div><b>Advice:</b> ${esc(v.adv)}</div>`:''}<div class="sig">${esc(doc.name||'Signature')}</div>`;
+  try{window.print()}catch(e){toast('Printing is not available here')}
+}
+
+V.patients=()=>{
+  app.innerHTML=`<h2>Patients</h2><input id="pq" type="search" placeholder="Search by name or phone" value="${esc(P?.q||'')}"><ul class="list card" id="plist" style="margin-top:10px"></ul>`;
+  const draw=()=>{const q=$('#pq').value.trim().toLowerCase(),qd=q.replace(/\D/g,'');
+    const last=new Map();live('visits').forEach(v=>{const c=last.get(v.patientId);if(!c||c.date<v.date)last.set(v.patientId,{date:v.date,n:(c?c.n:0)+1});else c.n++});
+    const list=live('patients').filter(p=>!q||(p.name||'').toLowerCase().includes(q)||(qd.length>=3&&String(p.phone||'').replace(/\D/g,'').includes(qd)))
+      .sort((a,b)=>(last.get(b.id)?.date||'').localeCompare(last.get(a.id)?.date||'')).slice(0,100);
+    $('#plist').innerHTML=list.length?list.map(p=>{const l=last.get(p.id);return `<li data-act="openpatient" data-id="${esc(p.id)}"><div class="main"><b>${esc(p.name)}</b> <span class="sub">${esc([p.age&&p.age+' y',p.sex].filter(Boolean).join(', '))}</span><div class="sub">${esc(p.phone||'no phone')}${l?' · '+l.n+' visit'+(l.n>1?'s':'')+', last '+nice(l.date):''}</div></div></li>`}).join(''):'<li class="muted">No patients found.</li>'};
+  $('#pq').addEventListener('input',draw);draw();
+};
+V.patient=()=>{
+  const p=S.patients.get(P);if(!p){go('patients',null,true);return}
+  const vs=visitsOf(v=>v.patientId===p.id).sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+  app.innerHTML=`<h2>${esc(p.name)}</h2>
+  <div class="card"><div class="grid2"><div><label for="pe_name">Name</label><input id="pe_name" value="${esc(p.name)}"></div><div><label for="pe_age">Age</label><input id="pe_age" inputmode="numeric" value="${esc(p.age)}"></div></div>
+  <div class="grid2"><div><label for="pe_sex">Sex</label><select id="pe_sex">${['','M','F','Other'].map(x=>`<option${p.sex===x?' selected':''}>${x}</option>`).join('')}</select></div><div><label for="pe_phone">Phone</label><input id="pe_phone" type="tel" value="${esc(p.phone)}"></div></div>
+  <p style="margin:12px 0 0"><button class="btn" data-act="savepatient" data-id="${esc(p.id)}">Save details</button></p></div>
+  <h3>Visits (${vs.length})</h3>${vs.length?`<ul class="list card">${vs.map(v=>`<li data-act="openvisit" data-id="${esc(v.id)}"><div class="main"><b>${nice(v.date)}</b> <span class="sub">${esc(v.placeName)}</span><div class="sub">${esc(v.dx||'No diagnosis')}</div></div><span class="fee">${money(v.fee)}</span></li>`).join('')}</ul>`:'<p class="muted">No visits.</p>'}`;
+};
+
+V.reports=()=>{
+  const mode=P?.mode||'day',val=P?.val||(mode==='day'?dstr():dstr().slice(0,7));
+  const vs=visitsOf(v=>mode==='day'?v.date===val:v.date.slice(0,7)===val);
+  const by=groupPlace(vs);
+  let days='';
+  if(mode==='month'&&vs.length){const m=new Map();vs.forEach(v=>{const r=m.get(v.date)||{n:0,fee:0};r.n++;r.fee+=num(v.fee);m.set(v.date,r)});
+    days=`<h3>Day by day</h3><div class="card"><table><thead><tr><th>Date</th><th class="n">Patients</th><th class="n">Fees</th></tr></thead><tbody>${[...m.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([d,r])=>`<tr><td>${nice(d)}</td><td class="n">${r.n}</td><td class="n">${money(r.fee)}</td></tr>`).join('')}</tbody></table></div>`}
+  app.innerHTML=`<h2>Reports</h2><div class="seg" style="margin-bottom:10px"><button data-act="repmode" data-mode="day" class="${mode==='day'?'on':''}">Day</button><button data-act="repmode" data-mode="month" class="${mode==='month'?'on':''}">Month</button></div>
+  <input id="repVal" type="${mode==='day'?'date':'month'}" value="${esc(val)}">
+  <div class="stats" style="margin-top:12px"><div class="stat"><b id="repCount">${vs.length}</b><span>patients</span></div><div class="stat money"><b id="repFees">${money(sumFee(vs))}</b><span>fees collected</span></div></div>
+  ${by.length?`<div class="card"><table><thead><tr><th>Place</th><th class="n">Patients</th><th class="n">Free</th><th class="n">Fees</th></tr></thead><tbody>${by.map(r=>`<tr><td>${esc(r.name)}</td><td class="n">${r.n}</td><td class="n">${r.free}</td><td class="n">${money(r.fee)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="n">${vs.length}</td><td class="n">${by.reduce((a,r)=>a+r.free,0)}</td><td class="n">${money(sumFee(vs))}</td></tr></tfoot></table></div>`:'<p class="muted">No patients in this period.</p>'}${days}`;
+  $('#repVal').addEventListener('change',e=>{P={mode,val:e.target.value||val};history.replaceState({v:'reports',p:P},'','#reports');render()});
+};
+
+V.more=()=>{
+  app.innerHTML=`<h2>More</h2><ul class="list card">
+  <li data-act="nav" data-to="places"><div class="main"><b>Places and fees</b><div class="sub">${placesLive().length} places</div></div>›</li>
+  <li data-act="nav" data-to="meds"><div class="main"><b>Medicine list</b><div class="sub">${live('medicines').length} medicines</div></div>›</li>
+  <li data-act="nav" data-to="doctor"><div class="main"><b>Doctor details</b><div class="sub">Name, degree and reg. no. for prescriptions</div></div>›</li>
+  <li data-act="nav" data-to="sync"><div class="main"><b>Sync with Google Sheet</b><div class="sub">${meta.sync.url?'Connected':'Not set up'}</div></div>›</li>
+  <li data-act="nav" data-to="backup"><div class="main"><b>Backup and restore</b><div class="sub">Last backup: ${meta.lastBackup?nice(dstr(new Date(meta.lastBackup))):'never'}</div></div>›</li>
+  </ul><p class="muted">${live('visits').length} visits and ${live('patients').length} patients on this device.</p>`;
+};
+V.places=()=>{
+  const e=P?S.places.get(P):null;
+  app.innerHTML=`<h2>Places and fees</h2>
+  <ul class="list card">${placesLive().map(p=>`<li data-act="editplace" data-id="${esc(p.id)}"><div class="main"><b>${esc(p.name)}</b><div class="sub">${esc(p.header||'')}</div></div><span class="fee">${money(p.fee)}</span></li>`).join('')||'<li class="muted">No places yet.</li>'}</ul>
+  <div class="card"><b>${e?'Edit place':'Add a place'}</b>
+  <label for="pl_name">Place name</label><input id="pl_name" value="${esc(e?.name)}">
+  <label for="pl_fee">Default fee (₹)</label><input id="pl_fee" inputmode="numeric" value="${esc(e?.fee)}">
+  <label for="pl_header">Line printed on prescriptions (address, timings)</label><input id="pl_header" value="${esc(e?.header)}">
+  <div class="row" style="margin-top:12px"><button class="btn pri" data-act="saveplace" data-id="${esc(e?.id||'')}">${e?'Save changes':'Add place'}</button>${e?`<button class="btn" data-act="nav" data-to="places">Cancel</button><button class="btn bad" data-act="delplace" data-id="${esc(e.id)}">Delete</button>`:''}</div></div>`;
+};
+V.meds=()=>{
+  const e=P?.id?S.medicines.get(P.id):null;
+  const r=normRx(e||{});fillLists();
+  app.innerHTML=`<h2>Medicine list</h2><p class="muted">While you write a prescription, type part of a brand or a formula. Picking a match fills in the usual dose, timing, duration and instructions you save here.</p>
+  <div class="card"><b>${e?'Edit medicine':'Add a medicine'}</b>
+  <label for="md_name">Brand name</label><input id="md_name" placeholder="e.g. Pantocid DSR" value="${esc(r.med)}">
+  <label for="md_formula">Formula (composition)</label><input id="md_formula" placeholder="e.g. Pantoprazole + Domperidone" value="${esc(r.formula)}">
+  <label for="md_strength">Strength</label><input id="md_strength" placeholder="e.g. 40 mg + 30 mg" value="${esc(r.strength)}">
+  <label>Usual dose, timing, duration and instructions</label><div id="mdRx">${rxFields(r)}</div>
+  <div class="row" style="margin-top:12px"><button class="btn pri" data-act="savemed" data-id="${esc(e?.id||'')}">${e?'Save changes':'Add medicine'}</button>${e?`<button class="btn" data-act="nav" data-to="meds">Cancel</button><button class="btn bad" data-act="delmed" data-id="${esc(e.id)}">Delete</button>`:''}</div></div>
+  <div class="card"><b>Import from Excel</b><p class="muted" style="margin:6px 0 10px">Pick an Excel (.xlsx) or CSV file. Columns: Brand, Formula, Strength, and if you like Dose, Timing (like 1-0-1), Duration (like 5 days) and Instructions. Brands already in your list are updated. With Google Sheet sync on, you can also type or paste rows into the Medicines tab of the Sheet, and they come in on the next sync.</p><button class="btn" data-act="importmeds">Choose file</button></div>
+  <input id="mq" type="search" placeholder="Search by brand or formula"><ul class="list card" id="mlist" style="margin-top:10px"></ul>`;
+  const draw=()=>{const q=$('#mq').value.trim().toLowerCase();const l=live('medicines').map(m=>({id:m.id,...normRx(m)})).filter(m=>m.med.toLowerCase().includes(q)||m.formula.toLowerCase().includes(q)).sort((a,b)=>a.med.localeCompare(b.med));
+    $('#mlist').innerHTML=l.map(m=>`<li data-act="editmed" data-id="${esc(m.id)}"><div class="main"><b>${esc(m.med)}</b><div class="sub">${esc(formulaLine(m.formula,m.strength))}</div><div class="sub">${esc(rxLine(m))}</div></div></li>`).join('')||'<li class="muted">No medicines yet.</li>'};
+  $('#mq').addEventListener('input',draw);draw();
+};
+V.doctor=()=>{const d=meta.doctor||{};
+  app.innerHTML=`<h2>Doctor details</h2><p class="muted">Shown on printed and WhatsApp prescriptions. Kept on this device.</p><div class="card">
+  <label for="dr_name">Name</label><input id="dr_name" placeholder="Dr. …" value="${esc(d.name)}">
+  <label for="dr_degree">Degree</label><input id="dr_degree" placeholder="MD Medicine" value="${esc(d.degree)}">
+  <label for="dr_reg">Registration number</label><input id="dr_reg" value="${esc(d.reg)}">
+  <label for="dr_phone">Contact number for patients (optional)</label><input id="dr_phone" type="tel" value="${esc(d.phone)}">
+  <p style="margin:14px 0 0"><button class="btn pri" data-act="savedoctor">Save</button></p></div>`};
+V.backup=()=>{
+  app.innerHTML=`<h2>Backup and restore</h2><div class="card"><p style="margin-top:0">A backup file holds all your places, patients, visits and medicines. Save it to Google Drive or send it to yourself on WhatsApp.</p>
+  <p class="muted">Last backup: ${meta.lastBackup?nice(dstr(new Date(meta.lastBackup))):'never'}</p>
+  <button class="btn pri big" data-act="download">Download backup file</button></div>
+  <div class="card"><p style="margin-top:0">Restoring adds records from a backup file. Where the same record exists, the newer version is kept. Nothing is wiped.</p>
+  <button class="btn big" data-act="restore">Restore from backup file</button></div>`};
+V.sync=()=>{
+  const sy=meta.sync;
+  if(sy.url){
+    app.innerHTML=`<h2>Sync with Google Sheet</h2><div class="card"><p style="margin-top:0"><b>Connected.</b> ${sy.last?'Last synced '+nice(dstr(new Date(sy.last)))+' '+tstr(new Date(sy.last))+'.':'Not synced yet.'} ${pending()} changes waiting.</p>
+    ${syncErr?`<div class="note">Last sync failed: ${esc(syncErr)}</div>`:''}
+    <button class="btn pri big" data-act="syncnow">Sync now</button></div>
+    <div class="card"><b>Add another device</b><p class="muted">Open the same app file on the other device, go to More, Sync with Google Sheet, and paste this connect code. Keep it private: it opens your records.</p>
+    <textarea id="connCode" readonly>${esc(connectCode())}</textarea><p style="margin:8px 0 0"><button class="btn" data-act="copy" data-from="connCode">Copy connect code</button></p></div>
+    <p><button class="btn bad" data-act="disconnect">Stop syncing on this device</button></p>`;
+    return;
+  }
+  app.innerHTML=`<h2>Sync with Google Sheet</h2>
+  <div class="card"><b>Set up once (about 10 minutes)</b>
+  <ol style="padding-left:20px;margin:8px 0">
+  <li>Create a new Google Sheet, for example "OPD records". Don't share it.</li>
+  <li>In the Sheet, open Extensions, then Apps Script. Delete what is there.</li>
+  <li>Copy the script below and paste it in. Save.</li>
+  <li>Tap Deploy, New deployment, choose type Web app. Set Execute as: Me, and Who has access: Anyone. Tap Deploy and allow access when Google asks.</li>
+  <li>Copy the Web app link and paste it below, then tap Connect.</li>
+  </ol>
+  <textarea id="gasCode" readonly style="min-height:120px;font:12px monospace">${esc(gasScript())}</textarea>
+  <p style="margin:8px 0 0"><button class="btn" data-act="copy" data-from="gasCode">Copy script</button></p>
+  <label for="sy_url">Web app link</label><input id="sy_url" placeholder="https://script.google.com/macros/s/…/exec">
+  <p style="margin:12px 0 0"><button class="btn pri big" data-act="connect">Connect</button></p></div>
+  <div class="card"><b>Already set up on another device?</b><label for="sy_code">Paste the connect code</label><textarea id="sy_code"></textarea>
+  <p style="margin:12px 0 0"><button class="btn" data-act="connectcode">Connect with code</button></p></div>`;
+};
+
+/* ---------- sync ---------- */
+function ensureKey(){if(!meta.sync.key){const a=new Uint8Array(18);(crypto.getRandomValues?crypto.getRandomValues(a):a.forEach((_,i)=>a[i]=Math.random()*256));meta.sync.key=[...a].map(b=>b.toString(16).padStart(2,'0')).join('');saveMeta()}return meta.sync.key}
+function gasScript(){return $('#gas').textContent.replace('__KEY__',ensureKey())}
+function connectCode(){return 'OPD1:'+btoa(JSON.stringify({u:meta.sync.url,k:meta.sync.key}))}
+function renderChip(){
+  const c=$('#syncChip');if(!meta.sync.url){c.hidden=true;return}
+  c.hidden=false;const n=pending();c.classList.toggle('err',!!syncErr);
+  c.textContent=syncing?'Syncing…':syncErr?'Sync failed':n?n+' waiting':meta.sync.last?'Synced '+tstr(new Date(meta.sync.last)):'Sync';
+}
+function scheduleSync(){if(!meta.sync.url)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>sync(),2500)}
+async function call(body){
+  const r=await fetch(meta.sync.url,{method:'POST',body:JSON.stringify(body),redirect:'follow'});
+  let j;try{j=await r.json()}catch(e){throw new Error('The link did not answer like the sync script. Check the Web app link and that access is set to Anyone.')}
+  if(!j.ok)throw new Error(j.error==='wrong key'?'The script has a different key. Copy the script again from this device, or use the connect code.':(j.error||'Unknown error'));
+  return j;
+}
+async function sync(manual){
+  if(!meta.sync.url||syncing)return;
+  if(navigator.onLine===false){syncErr='No internet. Changes will sync when you are online.';renderChip();if(manual)toast('No internet right now');return}
+  syncing=true;syncErr='';renderChip();
+  try{
+    let guard=0,more=true,changed=0;
+    while(more&&guard++<50){
+      const batch=[];
+      for(const k of KINDS)for(const r of S[k].values())if(r._d&&batch.length<300){const c={...r};delete c._d;batch.push({k,r:c})}
+      const res=await call({key:meta.sync.key,since:meta.sync.seq||0,changes:batch});
+      const clear={};
+      batch.forEach(({k,r})=>{const loc=S[k].get(r.id);if(loc&&loc._d&&loc.updatedAt===r.updatedAt){delete loc._d;(clear[k]=clear[k]||[]).push(loc)}});
+      for(const k in clear)await DBX.put(k,clear[k]);
+      changed+=await applyRemote(res.rows||[]);
+      meta.sync.seq=res.seq;
+      more=!!res.more||pending()>0&&batch.length===300;
+    }
+    meta.sync.last=Date.now();await saveMeta();
+    if(manual)toast('Synced');
+    if(view==='sync'&&manual)render();else if(changed&&['today','session','visit','patient','reports','more'].includes(view))render();
+  }catch(e){syncErr=e.message||String(e);if(manual)toast('Sync failed');}
+  finally{syncing=false;renderChip()}
+}
+addEventListener('online',()=>sync());
+setInterval(()=>sync(),5*60*1000);
+
+/* ---------- backup ---------- */
+function backupData(){const data={};KINDS.forEach(k=>data[k]=[...S[k].values()].map(r=>{const c={...r};delete c._d;return c}));return{app:'opd-tracker',version:1,exportedAt:new Date().toISOString(),doctor:meta.doctor,data}}
+async function restore(obj){
+  if(!obj||obj.app!=='opd-tracker'||!obj.data)throw new Error('This is not an OPD Tracker backup file.');
+  let n=0;const by={};
+  KINDS.forEach(k=>(obj.data[k]||[]).forEach(r=>{if(!r||!r.id)return;const loc=S[k].get(r.id);if(!loc||(r.updatedAt||0)>(loc.updatedAt||0)){const c={...r,_d:1};S[k].set(c.id,c);(by[k]=by[k]||[]).push(c);n++}}));
+  for(const k in by)await DBX.put(k,by[k]);
+  if(obj.doctor&&!meta.doctor?.name){meta.doctor=obj.doctor;await saveMeta()}
+  scheduleSync();return n;
+}
+
+/* ---------- dialogs ---------- */
+function ask(msg,ok='Yes'){return new Promise(res=>{const m=$('#modal');$('#modalBox').innerHTML=`<p style="margin-top:0">${esc(msg)}</p><div class="row"><button class="btn" id="mNo">Cancel</button><button class="btn pri" id="mYes">${esc(ok)}</button></div>`;m.classList.add('on');
+  const done=v=>{m.classList.remove('on');res(v)};$('#mNo').onclick=()=>done(false);$('#mYes').onclick=()=>done(true)})}
+
+/* ---------- actions ---------- */
+const A={
+  async addfirstplace(){const name=$('#np_name').value.trim();if(!name){toast('Enter a place name');return}await put('places',{name,fee:num($('#np_fee').value),header:''});toast('Place added');render()},
+  async startsession(){const pid=$('#startPlace').value;const pl=place(pid);if(!pl)return;
+    const act=activeSession();
+    if(act&&act.placeId===pid){go('session',act.id);return}
+    if(act){act.endedAt=tstr();await put('sessions',act);toast('Ended the session at '+act.placeName)}
+    const s={placeId:pid,placeName:pl.name,date:dstr(),startedAt:tstr(),endedAt:''};await put('sessions',s);
+    meta.active=s.id;meta.lastPlace=pid;await saveMeta();go('session',s.id)},
+  opensession(el){go('session',el.dataset.id)},
+  async endsession(el){const s=S.sessions.get(el.dataset.id);if(!await ask('End this session at '+s.placeName+'?','End session'))return;s.endedAt=tstr();await put('sessions',s);if(meta.active===s.id){meta.active=null;await saveMeta()}go('today')},
+  async reopensession(el){const s=S.sessions.get(el.dataset.id);const act=activeSession();if(act&&act.id!==s.id){act.endedAt=tstr();await put('sessions',act)}s.endedAt='';await put('sessions',s);meta.active=s.id;await saveMeta();render()},
+  newvisit(el){go('visitForm',{sid:el.dataset.id})},
+  openvisit(el){go('visit',el.dataset.id)},
+  editvisit(el){go('visitForm',{vid:el.dataset.id})},
+  async delvisit(el){if(!await ask('Delete this visit? Its fee is removed from the totals.','Delete'))return;const v=S.visits.get(el.dataset.id);await remove('visits',v.id);toast('Visit deleted');go('session',v.sessionId,true)},
+  pickpatient(el){const p=S.patients.get(el.dataset.id);form.pid=p.id;$('#f_name').value=p.name||'';$('#f_age').value=p.age||'';$('#f_phone').value=p.phone||'';
+    $$('#f_sex button').forEach(b=>b.classList.toggle('on',b.dataset.sex===p.sex));
+    $('#findBox').innerHTML=`<div class="row"><span>Returning patient: <b>${esc(p.name)}</b></span><button class="btn" data-act="unpick">Change</button></div>`;showLast(p.id)},
+  unpick(){form.pid=null;const ed=null;$('#lastBox').innerHTML='';$('#findBox').innerHTML=`<label for="find" style="margin-top:0">Returning patient? Search by phone or name</label><input id="find" type="search" autocomplete="off" placeholder="Phone number or name"><ul class="list results" id="findRes"></ul>`;const fi=$('#find');fi.addEventListener('input',()=>findPatients(fi.value));['f_name','f_age','f_phone'].forEach(i=>$('#'+i).value='');$$('#f_sex button').forEach(b=>b.classList.remove('on'))},
+  copyrx(el){const lv=S.visits.get(el.dataset.id);$('#rxRows').innerHTML=(lv.rx||[]).map(rxRow).join('')||rxRow();if(!$('#f_dx').value)$('#f_dx').value=lv.dx||'';toast('Last prescription copied. Edit as needed.')},
+  rxadd(){$('#rxRows').insertAdjacentHTML('beforeend',rxRow());const r=$$('#rxRows .rxm');r[r.length-1].focus()},
+  rxdel(el){el.closest('.rx').remove();if(!$$('#rxRows .rx').length)$('#rxRows').innerHTML=rxRow()},
+  savevisit(){return saveVisit()},
+  wa(el){const v=S.visits.get(el.dataset.id);const a=document.createElement('a');a.href=waLink(v);a.target='_blank';a.rel='noopener';document.body.appendChild(a);a.click();a.remove()},
+  print(el){printVisit(S.visits.get(el.dataset.id))},
+  openpatient(el){go('patient',el.dataset.id)},
+  async savepatient(el){const p=S.patients.get(el.dataset.id);Object.assign(p,{name:$('#pe_name').value.trim()||p.name,age:$('#pe_age').value.trim(),sex:$('#pe_sex').value,phone:$('#pe_phone').value.trim()});await put('patients',p);toast('Saved');render()},
+  repmode(el){go('reports',{mode:el.dataset.mode},true)},
+  nav(el){go(el.dataset.to)},
+  gobackup(){go('backup')},
+  editplace(el){go('places',el.dataset.id,true)},
+  async saveplace(el){const name=$('#pl_name').value.trim();if(!name){toast('Enter a place name');return}
+    const p=el.dataset.id?S.places.get(el.dataset.id):{};Object.assign(p,{name,fee:num($('#pl_fee').value),header:$('#pl_header').value.trim()});await put('places',p);toast('Saved');go('places',null,true)},
+  async delplace(el){const p=S.places.get(el.dataset.id);if(!await ask('Delete '+p.name+'? Past visits there stay in your records.','Delete'))return;await remove('places',p.id);go('places',null,true)},
+  editmed(el){go('meds',{id:el.dataset.id},true)},
+  async savemed(el){const name=$('#md_name').value.trim();if(!name){toast('Enter the brand name');return}
+    const m=el.dataset.id?S.medicines.get(el.dataset.id):{};delete m.days;
+    Object.assign(m,{name,formula:$('#md_formula').value.trim(),strength:$('#md_strength').value.trim(),...readRxFields($('#mdRx'))});await put('medicines',m);toast('Saved');go('meds',null,true)},
+  mn(el){setOn(el,!el.classList.contains('on'))},
+  importmeds(){if(!window.DecompressionStream){toast('Update Chrome to import Excel files, or save the sheet as CSV')}$('#medFile').click()},
+  pickmed(el){const m=medBook().get(el.dataset.k);if(m)fillRx(el.closest('.rx'),m)},
+  async delmed(el){await remove('medicines',el.dataset.id);go('meds',null,true)},
+  async savedoctor(){meta.doctor={name:$('#dr_name').value.trim(),degree:$('#dr_degree').value.trim(),reg:$('#dr_reg').value.trim(),phone:$('#dr_phone').value.trim()};await saveMeta();toast('Saved')},
+  async download(){const blob=new Blob([JSON.stringify(backupData())],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='opd-backup-'+dstr()+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);meta.lastBackup=Date.now();await saveMeta();toast('Backup file downloaded');render()},
+  restore(){$('#restoreFile').click()},
+  async copy(el){const t=$('#'+el.dataset.from);t.select();let ok=false;try{await navigator.clipboard.writeText(t.value);ok=true}catch(e){try{ok=document.execCommand('copy')}catch(e2){}}toast(ok?'Copied':'Select the text and copy it')},
+  async connect(){const u=$('#sy_url').value.trim();if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(u)){toast('Paste the Web app link that starts with https://script.google.com');return}
+    ensureKey();meta.sync.url=u;meta.sync.seq=0;await saveMeta();KINDS.forEach(k=>S[k].forEach(r=>r._d=1));await sync(true);render()},
+  async connectcode(){try{const raw=$('#sy_code').value.trim();if(!raw.startsWith('OPD1:'))throw 0;const o=JSON.parse(atob(raw.slice(5)));if(!o.u||!o.k)throw 0;
+    meta.sync={url:o.u,key:o.k,seq:0};await saveMeta();KINDS.forEach(k=>S[k].forEach(r=>r._d=1));await sync(true);render()}catch(e){toast('That connect code is not valid')}},
+  async disconnect(){if(!await ask('Stop syncing on this device? Records stay on the phone and in the Sheet.','Stop syncing'))return;meta.sync={key:meta.sync.key};syncErr='';await saveMeta();render()},
+  syncnow(){sync(true)}
+};
+document.addEventListener('click',e=>{
+  const n=e.target.closest('[data-nav]');if(n){go(n.dataset.nav);return}
+  const s=e.target.closest('#f_sex button');if(s){const was=s.classList.contains('on');$$('#f_sex button').forEach(b=>b.classList.remove('on'));if(!was)s.classList.add('on');return}
+  const el=e.target.closest('[data-act]');if(!el||!A[el.dataset.act])return;
+  e.preventDefault();Promise.resolve(A[el.dataset.act](el)).catch(err=>{console.error(err);toast('Something went wrong: '+(err.message||err))});
+});
+document.addEventListener('input',e=>{if(e.target.classList.contains('rxm'))suggestMeds(e.target)});
+document.addEventListener('focusin',e=>{$$('.sugg').forEach(b=>{if(!b.parentNode.contains(e.target))b.innerHTML=''})});
+$('#medFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  let list;try{list=await parseMedFile(f.name,await f.arrayBuffer())}catch(err){toast('Could not read that file. Save it as .xlsx or .csv and try again.');return}
+  if(!list.length){toast('No medicines found. The first column should be the brand name.');return}
+  const {add,upd}=planImport(list);
+  if(!add&&!upd){toast('Everything in that file is already in your list');return}
+  if(!await ask(`Import from ${f.name}? ${add} new medicine${add===1?'':'s'}${upd?`, and ${upd} already in your list will be updated`:''}.`,'Import'))return;
+  const r=await importMeds(list);toast(`${r.add} added, ${r.upd} updated`);render()});
+$('#restoreFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const n=await restore(JSON.parse(await f.text()));toast(n+' records restored');render()}catch(err){toast(err.message||'Could not read that file')}});
+
+/* ---------- start ---------- */
+async function start(){
+  await DBX.open();
+  for(const k of KINDS)(await DBX.all(k)).forEach(r=>S[k].set(r.id,r));
+  (await DBX.all('meta')).forEach(r=>meta[r.id]=r.v);
+  meta.doctor=meta.doctor||{};meta.sync=meta.sync||{};
+  const h=(location.hash||'').slice(1);
+  go(['patients','reports','more'].includes(h)?h:(activeSession()?'session':'today'),activeSession()&&!['patients','reports','more'].includes(h)?meta.active:null,true);
+  if(DBX.mode==='mem')toast('This browser is not keeping records. Open the app file in Chrome.');
+  sync();
+}
+window.OPD={S,meta:()=>meta,parseMedFile,importMeds,sync,restore,backupData,waLink,visitText,normPhone,go,ready:start()};
+}
+</script>
+</body>
+</html>
