@@ -71,11 +71,6 @@ export class SheetSync {
     return this.store.get("meta", "sync");
   }
 
-  get pending() {
-    const q = this.store.get("meta", "syncQueue");
-    return Object.keys(this.store._syncQueue).length + (q && q.full ? 1 : 0);
-  }
-
   async call(body) {
     const c = this.config;
     const res = await this.post(c.url, { ...body, key: c.key });
@@ -84,6 +79,7 @@ export class SheetSync {
   }
 
   async _saveMeta(records, ops = []) {
+    records = records.filter((r) => r && r.id);
     await this.store.commit([...ops, ...records.map((put) => ({ store: "meta", put }))], [], { dataChange: false, remote: true });
   }
 
@@ -136,15 +132,20 @@ export class SheetSync {
     }
     this.running = (async () => {
       let applied = 0;
+      let skipped = 0;
       try {
         do {
           this.again = false;
-          await this.pushAll();
+          skipped = await this.pushAll();
+          if (!this.config) return { applied }; // stopped while syncing
           applied += await this.pullGroup("plain", SYNC_PLAIN);
           if (this.store.dek) applied += await this.pullGroup("clinical", SYNC_CLINICAL);
-        } while (this.again);
-        await this._saveMeta([{ ...this.config, lastSyncAt: this.store.clock(), lastError: null }]);
-        return { applied };
+        } while (this.again && this.config);
+        if (!this.config) return { applied };
+        // Records too large for a Sheet cell stay queued; everything else is in step.
+        const warning = skipped ? `${skipped} record(s) are too large for a Sheet cell and were not sent.` : null;
+        await this._saveMeta([{ ...this.config, lastSyncAt: this.store.clock(), lastError: warning, lastErrorAt: warning ? this.store.clock() : null }]);
+        return { applied, skipped };
       } catch (e) {
         if (this.config) await this._saveMeta([{ ...this.config, lastError: e.message, lastErrorAt: this.store.clock() }]).catch(() => {});
         throw e;
@@ -167,7 +168,8 @@ export class SheetSync {
       for (const r of st.data[s]) {
         if (!syncable(s, r.id)) continue;
         const k = s + "/" + r.id;
-        if (!st._syncQueue[k]) st._syncQueue[k] = { at: q.full === "restamp" ? now : r._syncAt || 0 };
+        // Records saved before change times were kept fall back to their own dates.
+        if (!st._syncQueue[k]) st._syncQueue[k] = { at: q.full === "restamp" ? now : r._syncAt || r.updatedAt || r.createdAt || r.at || 0 };
       }
     }
     await this._saveMeta([st.syncQueueRecord({ full: null })]);
@@ -177,6 +179,7 @@ export class SheetSync {
     const st = this.store;
     await this._expandFull();
     const tried = new Set();
+    let skippedTotal = 0;
     for (;;) {
       const batch = [];
       for (const [k, item] of Object.entries(st._syncQueue)) {
@@ -198,8 +201,10 @@ export class SheetSync {
         if (batch.length >= PUSH_BATCH) break;
       }
       if (!batch.length) break;
+      if (!this.config) break;
       const res = await this.call({ op: "push", changes: batch.map((b) => b.change) });
       const skipped = new Set(res.skipped || []);
+      skippedTotal += skipped.size;
       for (const b of batch) {
         tried.add(b.k);
         if (skipped.has(b.k)) continue;
@@ -207,16 +212,20 @@ export class SheetSync {
         if (st._syncQueue[b.k] && st._syncQueue[b.k].at === b.item.at) delete st._syncQueue[b.k];
       }
       await this._saveMeta([st.syncQueueRecord()]);
-      if (skipped.size) throw new Error(`${skipped.size} record(s) are too large for a Sheet cell and were not sent.`);
     }
+    return skippedTotal;
   }
 
   async pullGroup(group, stores) {
     const st = this.store;
     let applied = 0;
     for (;;) {
+      if (!this.config) return applied;
       const since = (this.config.cursor || {})[group] || 0;
       const res = await this.call({ op: "pull", stores, since, limit: PULL_LIMIT });
+      // Locked while the answer was on its way: clinical records cannot be stored now.
+      // Leave the cursor where it was so they are fetched after the next sign-in.
+      if ((group === "clinical" && !st.dek) || !this.config) return applied;
       const ops = [];
       for (const row of res.rows || []) {
         if (!syncable(row.store, row.id) || !DATA_STORES.concat("meta").includes(row.store)) continue;

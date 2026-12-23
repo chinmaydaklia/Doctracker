@@ -171,7 +171,7 @@ function sheetCard(app) {
       "div",
       { class: "row-btns wrap" },
       syncBtn,
-      h("button", { class: "btn small", onclick: () => add(clear(codeBox), h("p", { class: "small" }, "Paste this on your other phone (Backup & restore → Google Sheet → Join). Keep it private: it opens your Sheet."), copyBox(connectCode(cfg), "Code")) }, "Connect code"),
+      h("button", { class: "btn small", onclick: () => add(clear(codeBox), h("p", { class: "small" }, "Paste this on your other phone (Backup & restore → Google Sheet → Join). Keep it private: anyone with this code can read every record in your Sheet."), copyBox(connectCode(cfg), "Code")) }, "Connect code"),
       h("button", { class: "btn small", onclick: () => add(clear(codeBox), h("p", { class: "small" }, "The script in your Sheet. Use it if you make a new deployment."), copyBox(scriptWithKey(cfg.key), "Script")) }, "Show script"),
       h("button", { class: "btn small danger-o", onclick: async () => { if (await confirmDialog("Stop syncing?", "This phone stops sending to and receiving from the Google Sheet. Nothing is deleted from the phone or the Sheet.", { ok: "Stop syncing", danger: true })) { await attempt(() => sync.disconnect()); app.render(); } } }, "Stop syncing"),
     ),
@@ -482,7 +482,7 @@ export function renderBackup(app) {
       store.syncConnected
         ? h("p", { class: "small muted" }, "Your data is also kept in your Google Sheet (above). A backup file is an extra copy you control.")
         : h("p", { class: "small muted" }, "Data is stored only in this browser on this device. Connect a Google Sheet (above) to keep it there and share it with your other phones, or back up here and restore on another device."),
-      store.authEnabled ? h("p", { class: "small muted" }, "Clinical records and attachments stay encrypted inside the backup file; they can only be opened with a doctor's password or the recovery code from this practice.") : null,
+      store.authEnabled ? h("p", { class: "small muted" }, "Clinical records and attachments stay encrypted inside the backup file; they can only be opened with a doctor's password or the recovery code from this practice. The backup file never contains your Google Sheet link or key.") : null,
       h("button", { class: "btn primary big", onclick: doBackup }, "⬇ Back up now (full data)"),
     ),
     out,

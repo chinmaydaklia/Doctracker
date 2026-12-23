@@ -54,6 +54,17 @@ function rows(sh) {
   return { head: head, body: v.slice(1) };
 }
 
+// A tab whose header row is missing (an earlier write failed, or it was cleared by
+// hand) gets it back before anything is written to it.
+function withHeader(sh) {
+  var t = rows(sh);
+  if (t.head.indexOf('id') < 0 && !t.body.some(function (r) { return r.join('') !== ''; })) {
+    sh.getRange(1, 1, 1, BASE.length).setNumberFormat('@').setValues([BASE]);
+    t = rows(sh);
+  }
+  return t;
+}
+
 // The sequence number orders every write, so each phone asks only for what is new.
 function lastSeq(ss) {
   var p = PropertiesService.getScriptProperties();
@@ -86,13 +97,27 @@ function readable(data) {
   Object.keys(data).forEach(function (k) {
     if (k === 'id' || k.charAt(0) === '_' || k === 'enc') return;
     var v = data[k];
-    if (/Paise$/.test(k) && typeof v === 'number') o[k.replace(/Paise$/, ' (Rs)')] = v / 100;
-    else o[k] = cell(v);
+    var name = BASE.indexOf(k) >= 0 ? 'record ' + k : k; // never overwrite the script's own columns
+    if (/Paise$/.test(k) && typeof v === 'number') o[name.replace(/Paise$/, ' (Rs)')] = v / 100;
+    else o[name] = cell(v);
   });
   return o;
 }
 
+function about(ss) {
+  if (ss.getSheetByName('About')) return;
+  var sh = ss.insertSheet('About');
+  sh.getRange(1, 1, 4, 1).setValues([
+    ['Doctracker data. Written by the app on your phones.'],
+    ['Each tab holds one kind of record. The json column is what the phones read back.'],
+    ['Edits made in this Sheet are NOT read back by the app: make changes in the app.'],
+    ['Keep this Sheet private. It contains patient details in readable form.']
+  ]);
+}
+
 function push(ss, changes) {
+  about(ss);
+  var props = PropertiesService.getScriptProperties();
   var seq = lastSeq(ss);
   var byStore = {};
   var skipped = [];
@@ -102,12 +127,13 @@ function push(ss, changes) {
   });
   Object.keys(byStore).forEach(function (store) {
     var sh = tab(ss, store, true);
-    var t = rows(sh);
+    var t = withHeader(sh);
+    if (t.head.indexOf('id') < 0 || t.head.indexOf('json') < 0) throw new Error('The ' + store + ' tab has no id/json columns. Restore its first row.');
     var head = t.head.slice(), body = t.body;
     var col = {};
     head.forEach(function (h, i) { col[h] = i; });
     var where = {};
-    body.forEach(function (r, i) { where[String(r[0])] = i; });
+    body.forEach(function (r, i) { where[String(r[col.id])] = i; });
     var first = body.length;
     byStore[store].forEach(function (c) {
       var at = Number(c.at) || 0;
@@ -124,13 +150,16 @@ function push(ss, changes) {
       if (i === undefined) { where[c.id] = body.length; i = body.length; body.push(r); } else body[i] = r;
       first = Math.min(first, i);
     });
+    // Save the sequence number before writing, so a write that fails partway never
+    // leads to numbers being given out twice (phones would skip the second rows).
+    props.setProperty('seq', String(seq));
     if (first < body.length) {
       var block = body.slice(first).map(function (r) { while (r.length < head.length) r.push(''); return r; });
       sh.getRange(first + 2, 1, block.length, head.length).setNumberFormat('@').setValues(block);
     }
     if (head.length > t.head.length) sh.getRange(1, 1, 1, head.length).setNumberFormat('@').setValues([head]);
   });
-  PropertiesService.getScriptProperties().setProperty('seq', String(seq));
+  props.setProperty('seq', String(seq));
   return { ok: true, seq: seq, skipped: skipped };
 }
 
@@ -167,7 +196,8 @@ function info(ss) {
     tabs[sh.getName()] = t.body.length;
     if (sh.getName() === 'meta') {
       var c = t.head.indexOf('json');
-      t.body.forEach(function (r) { if (String(r[0]) === 'keys' && r[c]) { try { keys = JSON.parse(String(r[c])); } catch (x) {} } });
+      var ci = t.head.indexOf('id');
+      t.body.forEach(function (r) { if (String(r[ci]) === 'keys' && r[c]) { try { keys = JSON.parse(String(r[c])); } catch (x) {} } });
     }
   });
   return { ok: true, seq: lastSeq(ss), tabs: tabs, keys: keys };

@@ -249,3 +249,136 @@ test("connect code carries the link and key; disconnect stops syncing", async ()
   await s.syncNow();
   assert.equal(g.calls(), n);
 });
+
+// ------------------------------------------------- fixes from code review
+
+async function pair(g, key, { doctor = false } = {}) {
+  const s = await setup();
+  if (doctor) await setupFirstDoctor(s.store, { name: "Dr A", username: "doctor", password: "correct horse 1", iterations: IT });
+  const syncA = new SheetSync(s.store, { post: g.post });
+  await syncA.connect(URL, key);
+  const b = await phone(Date.UTC(2026, 0, 9));
+  const syncB = new SheetSync(b, { post: g.post });
+  await syncB.connect(URL, key);
+  if (doctor) await signIn(b, b.data.users[0].id, "correct horse 1");
+  return { ...s, a: s.store, syncA, b, syncB };
+}
+
+test("a phone that locks during a clinical fetch picks those records up after the next sign-in", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a, syncA, b, clinic } = await pair(g, key, { doctor: true });
+  const { patient } = await a.registerPatient({ name: "Asha", ageYears: 30, sex: "female" });
+  await a.createEncounter({ patientId: patient.id, date: D, locationId: clinic.id });
+  await syncA.syncNow();
+  // B's next sync locks the phone while the clinical fetch is on its way.
+  const locking = new SheetSync(b, { post: async (url, body) => { const r = await g.post(url, body); if (body.op === "pull" && body.stores.includes("encounters")) await b.endSession(); return r; } });
+  await locking.syncNow();
+  assert.equal(b.data.encounters.length, 0);
+  await signIn(b, b.data.users[0].id, "correct horse 1");
+  await new SheetSync(b, { post: g.post }).syncNow();
+  assert.equal(b.data.encounters.length, 1);
+});
+
+test("edits made while not syncing reach the Sheet after reconnecting", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a, syncA, clinic } = await pair(g, key);
+  await syncA.disconnect();
+  await a.saveLocation({ ...a.get("locations", clinic.id), name: "Renamed while off" });
+  await syncA.connect(URL, key);
+  assert.equal(sheetRows(g, "locations").find((r) => r.id === clinic.id).name, "Renamed while off");
+});
+
+test("two phones restored from the same backup: the later edit made before connecting wins", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { store: a, clinic } = await setup();
+  const backup = await buildBackup(a);
+  const b = await phone(Date.UTC(2026, 0, 1) + 1000);
+  await restoreBackup(b, backup);
+  await a.saveLocation({ ...a.get("locations", clinic.id), name: "A edit" });
+  await b.saveLocation({ ...b.get("locations", clinic.id), name: "B later edit" });
+  const syncA = new SheetSync(a, { post: g.post });
+  const syncB = new SheetSync(b, { post: g.post });
+  await syncA.connect(URL, key);
+  await syncB.connect(URL, key);
+  await syncA.syncNow();
+  assert.equal(a.get("locations", clinic.id).name, "B later edit");
+  assert.equal(b.get("locations", clinic.id).name, "B later edit");
+});
+
+test("restore with sync on: restored clinical records are re-sent, and records added after the backup come back", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a, syncA, clinic } = await pair(g, key, { doctor: true });
+  const { patient } = await a.registerPatient({ name: "Asha", ageYears: 30, sex: "female" });
+  const enc = await a.createEncounter({ patientId: patient.id, date: D, locationId: clinic.id });
+  await syncA.syncNow();
+  const backup = await buildBackup(a);
+  await a.addVitals(enc.id, [{ type: "pulse", value: 70 }]);
+  await a.addVisit({ date: D, locationId: clinic.id, sessionName: "evening", category: "new" });
+  await syncA.syncNow();
+  await restoreBackup(a, backup);
+  assert.equal(a.get("meta", "syncQueue").full, "restamp");
+  await signIn(a, a.data.users[0].id, "correct horse 1");
+  await syncA.syncNow();
+  assert.equal(syncStatus(a).waiting, 0, "clinical records were sent too");
+  assert.equal(a.data.visits.length, 1, "the visit added after the backup came back from the Sheet");
+  assert.equal(a.data.vitals.length, 1);
+});
+
+test("backup files never contain the Sheet link or key", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a } = await pair(g, key);
+  const backup = await buildBackup(a);
+  assert.ok(!JSON.stringify(backup).includes(key));
+  assert.ok(!backup.stores.meta.some((m) => m.id === "sync" || m.id === "syncQueue"));
+});
+
+test("one record too large for a cell does not stop the rest of the sync", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a, syncA, b, syncB, clinic } = await pair(g, key);
+  await a.saveLocation({ ...a.get("locations", clinic.id), nameHi: "x".repeat(60000) });
+  await b.addVisit({ date: D, locationId: clinic.id, sessionName: "evening", category: "new" });
+  await syncB.syncNow();
+  await syncA.syncNow();
+  assert.equal(a.data.visits.length, 1, "other phones' changes still arrive");
+  assert.match(syncStatus(a).lastError, /too large/);
+});
+
+test("a write that fails halfway in the Sheet does not make other phones miss rows", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a, syncA, b, syncB, clinic } = await pair(g, key);
+  // First a failure while creating the visits tab, then one on the existing tab.
+  for (const n of [1, 2]) {
+    await a.addVisit({ date: D, locationId: clinic.id, sessionName: "evening", category: "new" });
+    g.faults.failWrite = "visits";
+    await assert.rejects(syncA.syncNow());
+    await syncB.syncNow(); // B sees the rows that were written before the failure
+    await syncA.syncNow(); // retry
+    await syncB.syncNow();
+    assert.equal(b.data.visits.length, n);
+  }
+});
+
+test("the script finds rows by the id column even if columns are moved, and keeps its own columns", async () => {
+  const key = newSyncKey();
+  const g = deploy(scriptWithKey(key));
+  const { a, syncA, clinic } = await pair(g, key);
+  // The doctor inserts a column at the left of the locations tab.
+  const sh = g.ss.getSheetByName("locations");
+  sh.cells = sh.cells.map((r, i) => [i === 0 ? "note" : "", ...r]);
+  await a.saveLocation({ ...a.get("locations", clinic.id), name: "Moved" });
+  await syncA.syncNow();
+  const rows = sheetRows(g, "locations").filter((r) => r.id === clinic.id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, "Moved");
+  // A record field named like a base column does not overwrite it.
+  const audit = sheetRows(g, "audit")[0];
+  assert.ok(audit["record at"] !== undefined);
+  assert.equal(JSON.parse(audit.json).at, Number(audit["record at"]));
+});

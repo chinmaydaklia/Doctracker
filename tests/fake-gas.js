@@ -6,9 +6,10 @@ export const URL = "https://script.google.com/macros/s/AKfyTEST_123/exec";
 
 // Cells in text format ("@") keep what was written as text, as Sheets does.
 class FakeSheet {
-  constructor(name) {
+  constructor(name, faults = {}) {
     this.name = name;
     this.cells = [];
+    this.faults = faults;
   }
   getName() {
     return this.name;
@@ -26,6 +27,10 @@ class FakeSheet {
         return this;
       },
       setValues(vals) {
+        if (self.faults.failWrite === self.name) {
+          self.faults.failWrite = null;
+          throw new Error("Service Spreadsheets timed out");
+        }
         assert.equal(vals.length, nr);
         for (let i = 0; i < nr; i++) {
           assert.equal(vals[i].length, nc);
@@ -41,10 +46,11 @@ class FakeSheet {
 export function fakeGoogle() {
   const sheets = [];
   const props = new Map();
+  const faults = {};
   const ss = {
     getSheetByName: (n) => sheets.find((s) => s.name === n) || null,
     insertSheet: (n) => {
-      const s = new FakeSheet(n);
+      const s = new FakeSheet(n, faults);
       sheets.push(s);
       return s;
     },
@@ -56,7 +62,7 @@ export function fakeGoogle() {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (props.has(k) ? props.get(k) : null), setProperty: (k, v) => props.set(k, v) }) },
     ContentService: { MimeType: { JSON: "json" }, createTextOutput: (s) => ({ s, setMimeType() { return this; } }) },
   };
-  return { ss, sheets, env, props };
+  return { ss, sheets, env, props, faults };
 }
 
 // Deploy a script into a fake Sheet; returns the post() a phone uses to call it.

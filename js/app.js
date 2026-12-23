@@ -126,7 +126,9 @@ export const app = {
     const bm = st.backupMeta;
     const saved = st.adapter.kind === "indexeddb";
     add(el, h("span", { class: "chip " + (saved ? "ok" : "bad"), title: saved ? "Every entry is written to this device's database before 'Saved' is shown" : "Storage unavailable: data will be lost when this tab closes" }, saved ? "● Saved on this device" : "⚠ NOT SAVED (no storage)"));
-    if (!st.authEnabled || st.perms.includes("backup")) {
+    const sy = syncStatus(st);
+    // With the Sheet connected and healthy, it is the backup: no backup reminder.
+    if ((!st.authEnabled || st.perms.includes("backup")) && !(sy.connected && !sy.lastError)) {
       let bk;
       if (!bm.lastBackupAt) bk = h("span", { class: "chip warn", onclick: () => this.go("backup") }, "⚠ Never backed up");
       else if (bm.lastChangeAt && bm.lastChangeAt > bm.lastBackupAt) {
@@ -135,7 +137,6 @@ export const app = {
       } else bk = h("span", { class: "chip ok", onclick: () => this.go("backup") }, "✓ Backed up");
       add(el, bk);
     }
-    const sy = syncStatus(st);
     if (!sy.connected) add(el, h("span", { class: "chip mid", title: "Data lives only on this device. Connect a Google Sheet in Backup & restore to share it between phones." }, "Local only"));
     else if (sy.lastError) add(el, h("span", { class: "chip warn", onclick: () => this.allowed("backup") && this.go("backup"), title: sy.lastError }, "⚠ Sheet not synced"));
     else if (sy.waiting || sy.full) add(el, h("span", { class: "chip mid", title: "Changes waiting to be sent to the Google Sheet" }, `☁ ${sy.waiting || ""} waiting`));
@@ -150,6 +151,16 @@ const IDLE_CHECK_MS = 20000;
 const SYNC_EVERY_MS = 60000; // fetch other phones' changes while the app is open
 const SYNC_DEBOUNCE_MS = 2500; // send a change shortly after it is saved
 
+// True while the screen holds something a re-render would throw away: a focused field,
+// typed text, a form marked as changed, an open dialog, or the sign-in screen.
+function busyOnScreen() {
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+  if (document.querySelector("[data-dirty='1'], .modal-back")) return true;
+  if (app.store.authEnabled && !app.store.session) return true;
+  return [...document.querySelectorAll("#main input, #main textarea")].some((f) => !["checkbox", "radio", "file", "hidden", "button"].includes(f.type) && !f.readOnly && f.value);
+}
+
 // Automatic Google Sheet sync: after each change, every minute while the app is open,
 // when the network comes back, when the app comes to the front, and after sign-in.
 function startAutoSync() {
@@ -162,9 +173,12 @@ function startAutoSync() {
     sync
       .syncNow()
       .then(({ applied }) => {
-        // Show other phones' changes, unless a form is being filled in.
-        if (applied && !document.querySelector("[data-dirty='1']") && !document.querySelector(".modal-back")) app.render();
-        else app.renderStatus();
+        // Show other phones' changes, unless someone is typing or filling in a form.
+        if (applied && !busyOnScreen()) {
+          const y = window.scrollY;
+          app.render();
+          window.scrollTo(0, y);
+        } else app.renderStatus();
       })
       .catch((e) => {
         console.warn("Sheet sync:", e.message);
@@ -177,7 +191,12 @@ function startAutoSync() {
   };
   app.store.onChange(() => {
     const key = !!app.store.dek;
-    if ((key && !hadKey) || (!sync.running && Object.keys(app.store._syncQueue).length)) soon();
+    const waiting = Object.keys(app.store._syncQueue).length > 0;
+    if (sync.running) {
+      // A change saved during a sync goes out as soon as that sync ends. (The sync's
+      // own writes never queue anything, so this does not loop.)
+      if (waiting || (key && !hadKey)) sync.again = true;
+    } else if (waiting || (key && !hadKey)) soon();
     hadKey = key;
   });
   setInterval(() => !document.hidden && run(), SYNC_EVERY_MS);

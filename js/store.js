@@ -214,10 +214,11 @@ export class Store {
     return !!(c && c.url);
   }
 
-  // Stamp each synced record with its change time and queue it for the Sheet. The
+  // Stamp each synced record with its change time (always, so edits made while not
+  // syncing still count as newer later) and, with sync on, queue it for the Sheet. The
   // queue is written in the same transaction as the change, so nothing waiting to be
   // sent is lost if the app closes before the next sync.
-  _trackSync(all, now, raw) {
+  _trackSync(all, now, raw, queue) {
     let changed = false;
     for (const o of all) {
       if (o.clear) continue;
@@ -227,6 +228,7 @@ export class Store {
       const prev = this.get(o.store, id);
       const at = Math.max(now, ((prev && prev._syncAt) || 0) + 1);
       if (o.put) o.put._syncAt = at;
+      if (!queue) continue;
       this._syncQueue[o.store + "/" + id] = o.del !== undefined ? { at, del: true } : { at };
       changed = true;
     }
@@ -267,7 +269,7 @@ export class Store {
       });
     }
     if (dataChange) all.push({ store: "meta", put: { ...this.backupMeta, lastChangeAt: now } });
-    if (!remote && this.syncConnected) this._trackSync(all, now, raw);
+    if (!remote) this._trackSync(all, now, raw, this.syncConnected);
     // Clinical records are encrypted on their way to disk; memory keeps the plain copy.
     const disk = [];
     for (const o of all) {
@@ -1059,7 +1061,8 @@ export class Store {
       ops.push({ store: s, clear: true });
       for (const r of stores[s] || []) ops.push({ store: s, put: r });
     }
-    await this.commit(ops, auditEntry ? [auditEntry] : [], { dataChange: false, raw: true });
+    // `remote`: not queued record by record; restore queues a full re-send itself.
+    await this.commit(ops, auditEntry ? [auditEntry] : [], { dataChange: false, raw: true, remote: true });
   }
 
   // Bulk insert of already-built records (old-tracker import, demo data).
