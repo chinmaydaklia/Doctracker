@@ -124,15 +124,21 @@ input[type="text"], input[type="number"], input[type="date"], input[type="search
 }
 textarea { min-height: 70px; }
 input:focus, select:focus, textarea:focus, .btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 40%, transparent); outline-offset: 1px; }
+/* File pickers have a fixed built-in width; keep them inside narrow phone screens. */
+input[type="file"] { max-width: 100%; }
 input.money { text-align: right; font-variant-numeric: tabular-nums; }
 input.bad { border-color: var(--bad); background: var(--bad-bg); }
-.date-wrap { display: flex; align-items: center; gap: 10px; }
-.date-wrap input { flex: 1; }
+/* The formatted date sits beside the box, and drops below it when the column is too
+   narrow for both (e.g. From / To side by side on a 500 px phone). */
+.date-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.date-wrap input { flex: 1 1 9rem; min-width: 0; }
 .dmy { font-weight: 700; white-space: nowrap; }
 .hint { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
 .check { display: flex; align-items: center; gap: 8px; margin: 10px 0; min-height: 40px; cursor: pointer; }
 .check input { width: 22px; height: 22px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+/* minmax(0, 1fr): columns share the width even when their content is wider, instead
+   of pushing the page past the screen edge. */
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
 @media (max-width: 420px) { .grid2 { grid-template-columns: 1fr; } }
 
 .pills { display: flex; flex-wrap: wrap; gap: 8px; }
