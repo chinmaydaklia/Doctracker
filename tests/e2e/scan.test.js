@@ -59,6 +59,15 @@ test("scan a prescription, review against the image, and import safely", async (
   await page.fill("input[placeholder^='Type the last group']", (await page.textContent("p.code")).trim().slice(-4));
   await page.click("text=I have written it down");
 
+  // The scanner is off by default: its settings are hidden until it is turned on.
+  await page.click("#nav button[data-tab=more]");
+  await page.click("text=Clinical note & templates");
+  await page.waitForSelector("h1:has-text('Clinical note & templates')");
+  assert.equal(await page.isVisible("h3:has-text('Prescription reading')"), false);
+  await page.click("#nav button[data-tab=more]");
+  await page.check("label:has-text('Prescription scanner') input");
+  await page.waitForSelector("#toast:has-text('Prescription scanner on')");
+
   // Enable cloud reading (disclosure must be accepted).
   await page.click("#nav button[data-tab=more]");
   await page.click("text=Clinical note & templates");
@@ -155,6 +164,19 @@ test("scan a prescription, review against the image, and import safely", async (
   assert.match(meds, /not verified/);
   await page.click(".seg.tabs button:has-text('Timeline')");
   assert.match(await page.textContent("main"), /Scanned prescription/);
+
+  // Turning the scanner off hides it but deletes nothing.
+  await page.click("#nav button[data-tab=more]");
+  await page.uncheck("label:has-text('Prescription scanner') input");
+  await page.waitForSelector("#toast:has-text('Prescription scanner off')");
+  await page.click("#nav button[data-tab=patients]");
+  await page.click("text=Ramesh Kumar");
+  await page.waitForSelector(".patient-head");
+  assert.equal(await page.isVisible("text=📷 Scan prescription"), false);
+  await page.click(".seg.tabs button:has-text('Timeline')");
+  assert.match(await page.textContent("main"), /Scanned prescription/, "scans already imported stay visible");
+  await page.evaluate(() => (location.hash = "#scan"));
+  await page.waitForSelector("text=The prescription scanner is turned off.");
   assert.deepEqual(errors, []);
   await ctx.close();
 });

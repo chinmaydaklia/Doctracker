@@ -8,6 +8,7 @@ import { h, add, clear, toast } from "./ui/dom.js";
 import { L, setHindi } from "./i18n.js";
 import { fmtDateTime } from "./dates.js";
 import { screens } from "./ui/screens.js";
+import { SheetSync, syncStatus } from "./sync.js";
 
 const MODE_KEY = "dt_mode";
 const TABS = [
@@ -125,7 +126,9 @@ export const app = {
     const bm = st.backupMeta;
     const saved = st.adapter.kind === "indexeddb";
     add(el, h("span", { class: "chip " + (saved ? "ok" : "bad"), title: saved ? "Every entry is written to this device's database before 'Saved' is shown" : "Storage unavailable: data will be lost when this tab closes" }, saved ? "● Saved on this device" : "⚠ NOT SAVED (no storage)"));
-    if (!st.authEnabled || st.perms.includes("backup")) {
+    const sy = syncStatus(st);
+    // With the Sheet connected and healthy, it is the backup: no backup reminder.
+    if ((!st.authEnabled || st.perms.includes("backup")) && !(sy.connected && !sy.lastError)) {
       let bk;
       if (!bm.lastBackupAt) bk = h("span", { class: "chip warn", onclick: () => this.go("backup") }, "⚠ Never backed up");
       else if (bm.lastChangeAt && bm.lastChangeAt > bm.lastBackupAt) {
@@ -134,7 +137,10 @@ export const app = {
       } else bk = h("span", { class: "chip ok", onclick: () => this.go("backup") }, "✓ Backed up");
       add(el, bk);
     }
-    add(el, h("span", { class: "chip mid", title: "Data lives only on this device. It is not synchronised between devices." }, "Local only"));
+    if (!sy.connected) add(el, h("span", { class: "chip mid", title: "Data lives only on this device. Connect a Google Sheet in Backup & restore to share it between phones." }, "Local only"));
+    else if (sy.lastError) add(el, h("span", { class: "chip warn", onclick: () => this.allowed("backup") && this.go("backup"), title: sy.lastError }, "⚠ Sheet not synced"));
+    else if (sy.waiting || sy.full) add(el, h("span", { class: "chip mid", title: "Changes waiting to be sent to the Google Sheet" }, `☁ ${sy.waiting || ""} waiting`));
+    else add(el, h("span", { class: "chip ok", title: sy.lastSyncAt ? "Last synced with the Google Sheet " + fmtDateTime(sy.lastSyncAt) : "Google Sheet" }, "☁ Synced"));
     if (st.session) {
       add(el, h("span", { class: "chip mid", title: st.dek ? "Clinical records unlocked (encrypted on disk)" : "No access to clinical records" }, (st.dek ? "🔓 " : "") + st.session.name), h("button", { class: "chip lockbtn", onclick: () => this.lock("Locked.") }, "Lock"));
     }
@@ -142,6 +148,62 @@ export const app = {
 };
 
 const IDLE_CHECK_MS = 20000;
+const SYNC_EVERY_MS = 60000; // fetch other phones' changes while the app is open
+const SYNC_DEBOUNCE_MS = 2500; // send a change shortly after it is saved
+
+// True while the screen holds something a re-render would throw away: a focused field,
+// typed text, a form marked as changed, an open dialog, or the sign-in screen.
+function busyOnScreen() {
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true;
+  if (document.querySelector("[data-dirty='1'], .modal-back")) return true;
+  if (app.store.authEnabled && !app.store.session) return true;
+  return [...document.querySelectorAll("#main input, #main textarea")].some((f) => !["checkbox", "radio", "file", "hidden", "button"].includes(f.type) && !f.readOnly && f.value);
+}
+
+// Automatic Google Sheet sync: after each change, every minute while the app is open,
+// when the network comes back, when the app comes to the front, and after sign-in.
+function startAutoSync() {
+  const sync = app.sync;
+  let timer = null;
+  let hadKey = !!app.store.dek;
+  const run = () => {
+    timer = null;
+    if (!app.store.syncConnected || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+    sync
+      .syncNow()
+      .then(({ applied }) => {
+        // Show other phones' changes, unless someone is typing or filling in a form.
+        if (applied && !busyOnScreen()) {
+          const y = window.scrollY;
+          app.render();
+          window.scrollTo(0, y);
+        } else app.renderStatus();
+      })
+      .catch((e) => {
+        console.warn("Sheet sync:", e.message);
+        app.renderStatus();
+      });
+  };
+  const soon = (ms = SYNC_DEBOUNCE_MS) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(run, ms);
+  };
+  app.store.onChange(() => {
+    const key = !!app.store.dek;
+    const waiting = Object.keys(app.store._syncQueue).length > 0;
+    if (sync.running) {
+      // A change saved during a sync goes out as soon as that sync ends. (The sync's
+      // own writes never queue anything, so this does not loop.)
+      if (waiting || (key && !hadKey)) sync.again = true;
+    } else if (waiting || (key && !hadKey)) soon();
+    hadKey = key;
+  });
+  setInterval(() => !document.hidden && run(), SYNC_EVERY_MS);
+  window.addEventListener("online", () => soon(500));
+  document.addEventListener("visibilitychange", () => !document.hidden && soon(500));
+  soon(1000);
+}
 function lockMinutes() {
   return Number(app.store.settings.lockMinutes) || 10;
 }
@@ -158,6 +220,7 @@ async function boot() {
     setTimeout(() => toast("This browser blocked local storage (private mode?). Entries will NOT be kept.", "err"), 500);
   }
   app.store = await Store.open(adapter);
+  app.sync = new SheetSync(app.store);
   if (adapter.migration) app.migration = adapter.migration;
   setHindi(app.store.settings.showHindi);
   app.store.onChange(() => app.renderStatus());
@@ -202,6 +265,7 @@ async function boot() {
   app.current = { name: first ? "welcome" : screens[start] && !screens[start].needsParams ? start : "home", params: {} };
   history.replaceState(null, "", "#" + app.current.name);
   app.render();
+  startAutoSync();
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("Service worker not registered", e));

@@ -29,8 +29,13 @@ function sortedStores(data, names = DATA_STORES) {
 }
 
 // Collect what is on disk (clinical encrypted) plus attachment bytes as base64.
+// This phone's Google Sheet link and key are left out: the key opens every record in the
+// Sheet in readable form, and a backup file may be shared or stored elsewhere.
+const DEVICE_META = ["sync", "syncQueue"];
+
 export async function exportStores(store) {
-  const data = store.diskData();
+  const data = { ...store.diskData() };
+  data.meta = (data.meta || []).filter((m) => !DEVICE_META.includes(m.id));
   const blobs = await store.adapter.getAll("blobs");
   data.blobs = blobs.map((b) => ({ id: b.id, iv: b.iv, data: toB64(b.data) }));
   return data;
@@ -130,7 +135,7 @@ export async function markBackedUp(store, { counts, checksum, fileName, verified
   await store.commit([{ store: "backups", put: entry }, { store: "meta", put: meta }], [], { dataChange: false });
 }
 
-async function keepSafetyCopy(store, reason) {
+export async function keepSafetyCopy(store, reason) {
   const snap = await buildBackup(store);
   const now = store.clock();
   const existing = await store.adapter.getAll("snapshots");
@@ -147,10 +152,14 @@ export async function restoreBackup(store, obj, { safetyCopy = true } = {}) {
   const now = store.clock();
   const stores = structuredClone(obj.stores);
   stores.blobs = (stores.blobs || []).map((b) => ({ id: b.id, iv: b.iv, data: fromB64(b.data) }));
-  // Keep this device's preferences, but mark the data as just restored.
-  const meta = (stores.meta || []).filter((m) => m.id !== "backup" && m.id !== "settings");
+  // Keep this device's preferences and Google Sheet link, but mark the data as just restored.
+  const meta = (stores.meta || []).filter((m) => !["backup", "settings", "sync", "syncQueue"].includes(m.id));
   const settings = store.data.meta.find((m) => m.id === "settings");
   if (settings) meta.push(settings);
+  const sync = store.data.meta.find((m) => m.id === "sync");
+  // With sync on, the restored records are sent to the Sheet as the newest version, and
+  // everything is fetched again so records added after the backup come back.
+  if (sync) meta.push({ ...sync, cursor: { plain: 0, clinical: 0 } }, { id: "syncQueue", items: {}, full: "restamp" });
   meta.push({ id: "backup", lastBackupAt: now, lastChangeAt: now, lastVerifiedAt: now, restoredFrom: obj.exportedAt });
   stores.meta = meta;
   stores.backups = [...(stores.backups || []), { id: newId("BK"), at: now, kind: "restore", counts: v.counts, checksum: obj.checksum, fileName: "", verified: true }];
