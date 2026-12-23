@@ -9,6 +9,7 @@ import { DEFAULT_REQUIRED } from "../clinical.js";
 import { readLegacyLocalStorage, convertLegacy } from "../legacy.js";
 import { seedExampleLocations, seedDemo } from "../demo.js";
 import { describeAgreement } from "./money.js";
+import { newSyncKey, scriptWithKey, connectCode, readConnectCode, syncStatus } from "../sync.js";
 
 export function renderMore(app) {
   const store = app.store;
@@ -28,7 +29,7 @@ export function renderMore(app) {
     item("Clinical note & templates", "Note layout (standard or SOAP), required documentation, saved templates and favourites", () => app.go("clinicalSettings"), "clinical.write"),
     item("Locations & fees", `${store.data.locations.filter((l) => l.active).length} active locations · fee history`, () => app.go("locations"), "finance.admin"),
     item("Hospitals & agreements", "Salary, revenue share, minimum guarantee, settlement periods", () => app.go("money", { tab: "hospitals" }), "finance.admin"),
-    item("Backup & restore", backupLine(store), () => app.go("backup"), "backup"),
+    item("Backup & restore", (store.syncConnected ? "☁ Google Sheet on · " : "Google Sheet sync · ") + backupLine(store), () => app.go("backup"), "backup"),
     item("Audit log", "Every financial change: who, when, why", () => app.go("audit"), "backup"),
     item("Import from old tracker", "Bring in entries from the earlier version of this app", () => app.go("importOld"), "finance.admin"),
     h(
@@ -36,6 +37,7 @@ export function renderMore(app) {
       { class: "card" },
       h("h3", null, "Preferences"),
       store.authEnabled ? null : [field("Your name (recorded in the audit log)", name), h("button", { class: "btn small", onclick: () => attempt(() => store.saveSettings({ userName: name.value.trim() || "Doctor" })).then(() => toast("Saved ✓")) }, "Save name")],
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!s.scannerEnabled, onchange: (e) => attempt(() => store.saveSettings({ scannerEnabled: e.target.checked })).then(() => { toast(e.target.checked ? "Prescription scanner on" : "Prescription scanner off"); app.render(); }) }), " Prescription scanner (photograph and read paper prescriptions)"),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!s.showHindi, onchange: async (e) => { await store.saveSettings({ showHindi: e.target.checked }); setHindi(e.target.checked); location.reload(); } }), " Show Hindi labels (हिंदी)"),
     ),
     store.authEnabled && !store.perms.includes("backup") ? null : h(
@@ -49,7 +51,132 @@ export function renderMore(app) {
           ]
         : [h("p", { class: "small" }, "Try the app with realistic sample data. It lives in a separate demo database and never mixes with your records."), h("button", { class: "btn", onclick: () => app.switchMode("demo") }, "Open demo mode")],
     ),
-    h("p", { class: "muted small" }, "Doctracker v2 · data stored only on this device (IndexedDB)", app.persistent ? " · persistent storage granted" : " · browser may clear storage under pressure: keep backups", " · ", h("a", { href: "legacy.html" }, "old tracker")),
+    h("p", { class: "muted small" }, "Doctracker v2 · ", store.syncConnected ? "data stored on this device and in your Google Sheet" : "data stored only on this device (IndexedDB)", app.persistent ? " · persistent storage granted" : " · browser may clear storage under pressure: keep backups", " · ", h("a", { href: "legacy.html" }, "old tracker")),
+  );
+}
+
+// ---------------------------------------------------------------- Google Sheet
+
+const SYNC_STEPS = [
+  "Create a new Google Sheet in your Google account (sheets.new). Keep it private: do not share it.",
+  "In the Sheet: Extensions → Apps Script. Delete what is there, paste the script below, and save.",
+  "Deploy → New deployment → type “Web app”. Execute as: Me. Who has access: Anyone. Deploy, and allow access when Google asks.",
+  "Copy the “Web app” link (it ends in /exec), paste it below and press Connect.",
+];
+
+function sheetCard(app) {
+  const store = app.store;
+  const sync = app.sync;
+  if (app.mode === "demo") return h("div", { class: "card" }, h("h3", null, "Google Sheet"), h("p", { class: "small muted" }, "Not available in demo mode."));
+  const st = syncStatus(store);
+  const cfg = store.get("meta", "sync");
+  const msg = h("p", { class: "small", role: "status" });
+  const busy = (btn, fn) => async () => {
+    btn.disabled = true;
+    msg.textContent = "Working…";
+    try {
+      await fn();
+      msg.textContent = "";
+    } catch (e) {
+      msg.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  const copyBox = (text, label) => {
+    const ta = h("textarea", { rows: 3, readonly: true, value: text, class: "mono small" });
+    return [ta, h("button", { class: "btn small", onclick: async () => { ta.select(); try { await navigator.clipboard.writeText(text); toast(label + " copied"); } catch { document.execCommand && document.execCommand("copy"); toast("Selected: copy it"); } } }, "Copy " + label.toLowerCase())];
+  };
+  const finish = async (url, key) => {
+    let r = await sync.connect(url, key);
+    if (r.conflict) {
+      const ok = await confirmDialog(
+        "Use the Sheet's data on this phone?",
+        "This Sheet already holds another setup's records and accounts, different from the ones on this phone.\n\nTo join it, this phone's records are replaced by the Sheet's. A safety copy of this phone's current data is kept on the phone (Backup & restore → Safety copies).\n\nAfterwards, sign in with an account from the Sheet.",
+        { ok: "Replace and join", danger: true },
+      );
+      if (!ok) return;
+      r = await sync.connect(url, key, { replaceLocal: true });
+    }
+    toast("Connected to Google Sheet ✓");
+    app.render();
+  };
+
+  if (!st.connected) {
+    const key = (cfg && cfg.key) || null;
+    const url = h("input", { type: "url", placeholder: "https://script.google.com/macros/s/…/exec", autocomplete: "off" });
+    const code = h("textarea", { rows: 2, placeholder: "DT1:…" });
+    const scriptBox = h("div");
+    const showScript = async () => {
+      let k = key;
+      if (!k) {
+        k = newSyncKey();
+        await store.commit([{ store: "meta", put: { id: "sync", key: k } }], [], { dataChange: false, remote: true });
+      }
+      add(clear(scriptBox), copyBox(scriptWithKey(k), "Script"));
+    };
+    const connectBtn = h("button", { class: "btn primary" }, "Connect");
+    connectBtn.onclick = busy(connectBtn, async () => {
+      const k = (store.get("meta", "sync") || {}).key;
+      if (!k) throw new Error("First show and copy the script (step 2): it contains this phone's key.");
+      await finish(url.value.trim(), k);
+    });
+    const joinBtn = h("button", { class: "btn" }, "Join");
+    joinBtn.onclick = busy(joinBtn, async () => {
+      const c = readConnectCode(code.value);
+      await finish(c.url, c.key);
+    });
+    return h(
+      "div",
+      { class: "card" },
+      h("h3", null, "Google Sheet ", badge("off", "mid")),
+      h("p", { class: "small" }, "Keep all your data in a Google Sheet you own. Every entry is saved to the Sheet automatically, and every phone connected to the same Sheet shows the same data. The Sheet is readable: one tab per kind of record."),
+      h("p", { class: "small muted" }, "The Sheet holds patient details and clinical notes in plain, readable form. Anyone who can open the Sheet can read them, so keep it private. Photos are not sent."),
+      h("h3", null, "First phone: set up a Sheet"),
+      h("ol", { class: "small" }, SYNC_STEPS.map((s) => h("li", null, s))),
+      key ? null : h("button", { class: "btn small", onclick: showScript }, "Show the script"),
+      scriptBox,
+      field("Web app link", url),
+      connectBtn,
+      h("h3", null, "Other phones: join the same Sheet"),
+      h("p", { class: "small muted" }, "On a phone that is already connected, open Backup & restore → Google Sheet → Connect code, and paste it here."),
+      field("Connect code", code),
+      joinBtn,
+      msg,
+      key ? (showScript(), null) : null,
+    );
+  }
+
+  const codeBox = h("div");
+  const syncBtn = h("button", { class: "btn primary small" }, "Sync now");
+  syncBtn.onclick = busy(syncBtn, async () => {
+    await sync.syncNow();
+    toast("Synced ✓");
+    app.render();
+  });
+  const state = st.lastError
+    ? h("b", { class: "bad" }, "⚠ " + st.lastError)
+    : st.waiting || st.full
+      ? h("b", null, `${st.waiting || "All"} change(s) waiting to be sent`)
+      : h("b", null, "✓ Up to date");
+  return h(
+    "div",
+    { class: "card" },
+    h("h3", null, "Google Sheet ", badge("on", "ok")),
+    h("p", { class: "small" }, "Every change is saved to your Google Sheet automatically, and changes from your other phones appear here within a minute or two while the app is open."),
+    h("div", { class: "kv" }, h("span", null, "Last synced"), h("b", null, st.lastSyncAt ? fmtDateTime(st.lastSyncAt) : "—")),
+    h("div", { class: "kv" }, h("span", null, "Status"), state),
+    store.authEnabled && !store.dek ? h("p", { class: "small muted" }, "Clinical records are sent and received while a doctor is signed in on this phone.") : null,
+    h(
+      "div",
+      { class: "row-btns wrap" },
+      syncBtn,
+      h("button", { class: "btn small", onclick: () => add(clear(codeBox), h("p", { class: "small" }, "Paste this on your other phone (Backup & restore → Google Sheet → Join). Keep it private: it opens your Sheet."), copyBox(connectCode(cfg), "Code")) }, "Connect code"),
+      h("button", { class: "btn small", onclick: () => add(clear(codeBox), h("p", { class: "small" }, "The script in your Sheet. Use it if you make a new deployment."), copyBox(scriptWithKey(cfg.key), "Script")) }, "Show script"),
+      h("button", { class: "btn small danger-o", onclick: async () => { if (await confirmDialog("Stop syncing?", "This phone stops sending to and receiving from the Google Sheet. Nothing is deleted from the phone or the Sheet.", { ok: "Stop syncing", danger: true })) { await attempt(() => sync.disconnect()); app.render(); } } }, "Stop syncing"),
+    ),
+    codeBox,
+    msg,
   );
 }
 
@@ -343,6 +470,7 @@ export function renderBackup(app) {
     "div",
     { class: "screen" },
     h("h1", null, "Backup & restore"),
+    sheetCard(app),
     h(
       "div",
       { class: "card" },
@@ -351,7 +479,9 @@ export function renderBackup(app) {
       h("div", { class: "kv" }, h("span", null, "Last verified"), h("b", null, b.lastVerifiedAt ? fmtDateTime(b.lastVerifiedAt) : "—")),
       h("div", { class: "kv" }, h("span", null, "Status"), h("b", null, !b.lastBackupAt ? "⚠ never backed up" : b.lastChangeAt > b.lastBackupAt ? "⚠ changes not backed up" : "✓ up to date")),
       h("p", { class: "small" }, countsLine(counts)),
-      h("p", { class: "small muted" }, "Data is stored only in this browser on this device. It is not synchronised to other devices. To move to another device, back up here and restore there."),
+      store.syncConnected
+        ? h("p", { class: "small muted" }, "Your data is also kept in your Google Sheet (above). A backup file is an extra copy you control.")
+        : h("p", { class: "small muted" }, "Data is stored only in this browser on this device. Connect a Google Sheet (above) to keep it there and share it with your other phones, or back up here and restore on another device."),
       store.authEnabled ? h("p", { class: "small muted" }, "Clinical records and attachments stay encrypted inside the backup file; they can only be opened with a doctor's password or the recovery code from this practice.") : null,
       h("button", { class: "btn primary big", onclick: doBackup }, "⬇ Back up now (full data)"),
     ),
@@ -473,8 +603,8 @@ export function renderClinicalSettings(app) {
       h("div", { class: "grid2" }, [["complaint", "Chief complaint"], ["vitals", "Vitals"], ["exam", "Examination"], ["diagnosis", "Diagnosis"]].map(([k, label]) => h("label", { class: "check small" }, h("input", { type: "checkbox", checked: !!st.required[k], onchange: (e) => (st.required[k] = e.target.checked) }), " ", label))),
       h("button", { class: "btn primary", onclick: save }, "Save"),
     ),
-    store.can("clinical.sign") ? ocrCard(app) : null,
-    catalogueCard(app),
+    store.can("clinical.sign") && store.settings.scannerEnabled ? ocrCard(app) : null,
+    store.settings.scannerEnabled ? catalogueCard(app) : null,
     lists,
   );
 }

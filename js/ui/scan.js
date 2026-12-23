@@ -9,6 +9,21 @@ import { PROVIDER_LABEL } from "../ocr/claude.js";
 import { parseWrittenDate } from "../scan-store.js";
 import { fileLink, openFile } from "./patients.js";
 
+// ------------------------------------------------------------ on/off switch
+
+// The scanner is off unless turned on (More → Preferences). Turning it off hides it
+// everywhere; nothing is deleted, and scans already imported stay in the records.
+export const scannerOn = (store) => !!store.settings.scannerEnabled;
+
+export function scannerOffScreen(app) {
+  return h(
+    "div",
+    { class: "screen" },
+    h("h1", null, "Prescription scanner"),
+    h("div", { class: "card" }, h("p", null, "The prescription scanner is turned off."), h("button", { class: "btn primary", onclick: () => attempt(() => app.store.saveSettings({ scannerEnabled: true })).then(() => app.render()) }, "Turn scanner on")),
+  );
+}
+
 // ------------------------------------------------------------ step 1-4
 
 export function renderScan(app, params) {

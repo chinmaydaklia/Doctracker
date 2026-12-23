@@ -9,6 +9,7 @@ import { newId, newSessionId, newVisitId } from "./ids.js";
 import { isIsoDate, today } from "./dates.js";
 import { isPaise, sum, fmtINR } from "./money.js";
 import { computeLedger, rateFor, computeSettlement, mapBy } from "./calc.js";
+import { syncable } from "./sync-stores.js";
 
 export class ValidationError extends Error {
   constructor(msg) {
@@ -82,6 +83,7 @@ export class Store {
     this.session = null; // { userId, name, role, perms } once someone signs in
     this.dek = null; // clinical data key, only while a clinical user is signed in
     this._sealed = Object.fromEntries(CLINICAL_STORES.map((s) => [s, []]));
+    this._syncQueue = {}; // "store/id" -> { at, del? }: changes not yet sent to the Google Sheet
   }
 
   static async open(adapter, opts) {
@@ -97,6 +99,8 @@ export class Store {
       if (CLINICAL_STORES.includes(s)) this._sealed[s] = all[s] || [];
       else this.data[s] = all[s] || [];
     }
+    const q = this.get("meta", "syncQueue");
+    this._syncQueue = q ? { ...q.items } : {};
     await this._openClinical();
     this._ledger = null;
     this._emit();
@@ -204,9 +208,42 @@ export class Store {
     }
   }
 
-  async commit(ops, audits = [], { dataChange = true, raw = false } = {}) {
+  // Google Sheet sync is on for this device (meta "sync" holds the web app link).
+  get syncConnected() {
+    const c = this.get("meta", "sync");
+    return !!(c && c.url);
+  }
+
+  // Stamp each synced record with its change time and queue it for the Sheet. The
+  // queue is written in the same transaction as the change, so nothing waiting to be
+  // sent is lost if the app closes before the next sync.
+  _trackSync(all, now, raw) {
+    let changed = false;
+    for (const o of all) {
+      if (o.clear) continue;
+      const id = o.del !== undefined ? o.del : o.put.id;
+      if (!syncable(o.store, id)) continue;
+      if (raw && o.put && CLINICAL_STORES.includes(o.store)) continue; // already sealed (restore); restore queues a full push
+      const prev = this.get(o.store, id);
+      const at = Math.max(now, ((prev && prev._syncAt) || 0) + 1);
+      if (o.put) o.put._syncAt = at;
+      this._syncQueue[o.store + "/" + id] = o.del !== undefined ? { at, del: true } : { at };
+      changed = true;
+    }
+    if (changed) all.push({ store: "meta", put: this.syncQueueRecord() });
+  }
+
+  syncQueueRecord(extra = {}) {
+    const cur = this.get("meta", "syncQueue");
+    return { ...(cur || {}), id: "syncQueue", items: { ...this._syncQueue }, ...extra };
+  }
+
+  // `remote`: a change that came from the Google Sheet. It skips permission checks and
+  // audit entries (it was checked and audited on the phone that made it) and is not
+  // queued to be sent back. Clinical records are still encrypted on this device.
+  async commit(ops, audits = [], { dataChange = true, raw = false, remote = false } = {}) {
     const now = this.clock();
-    if (!raw) {
+    if (!raw && !remote) {
       for (const o of ops) {
         if (!o.clear && WRITE_PERMISSION[o.store]) this.requirePerm(WRITE_PERMISSION[o.store]);
         if (o.store === "meta" && o.put && o.put.id === "keys") this.requirePerm("users");
@@ -230,6 +267,7 @@ export class Store {
       });
     }
     if (dataChange) all.push({ store: "meta", put: { ...this.backupMeta, lastChangeAt: now } });
+    if (!remote && this.syncConnected) this._trackSync(all, now, raw);
     // Clinical records are encrypted on their way to disk; memory keeps the plain copy.
     const disk = [];
     for (const o of all) {

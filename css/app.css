@@ -314,3 +314,4 @@ img.preview { max-width: 100%; border-radius: 8px; }
 .scan-field q { font-weight: 600; }
 .flag-line { color: var(--warn); font-size: 13px; font-weight: 600; margin: 2px 0; }
 .scan-group { border: 1px dashed var(--line); border-radius: 10px; padding: 4px 10px; margin: 8px 0; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; width: 100%; }

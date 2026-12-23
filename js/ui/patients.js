@@ -2,7 +2,7 @@
 import { h, add, clear, money, date, field, dateInput, segmented, select, toast, modal, confirmDialog, askReason, attempt, badge } from "./dom.js";
 import { today, fmtDateTime } from "../dates.js";
 import { SEXES, ALLOWED_UPLOADS, CONDITION_CATEGORIES, CONDITION_STATUS, COMORBIDITIES, ENCOUNTER_TYPES, CERTAINTY, DIAGNOSIS_KINDS, INVESTIGATION_CATEGORIES } from "../model.js";
-import { scanCard } from "./scan.js";
+import { scanCard, scannerOn } from "./scan.js";
 import { ageLabel, searchPatients, problemList, formatVital, vitalLabel, VITAL_DEFS, medicationNeedsVerification, courseEnd } from "../clinical.js";
 
 export const patientLine = (p) => `${p.name} · ${ageLabel(p)} · ${SEXES[p.sex] || ""}`;
@@ -168,7 +168,7 @@ export function renderPatient(app, params) {
       "div",
       { class: "row-btns wrap" },
       store.can("clinical.write") ? h("button", { class: "btn primary", onclick: () => app.go("newEncounter", { patientId: p.id }) }, "+ New consultation") : null,
-      store.can("clinical.write") ? h("button", { class: "btn", onclick: () => app.go("scan", { patientId: p.id }) }, "📷 Scan prescription") : null,
+      store.can("clinical.write") && scannerOn(store) ? h("button", { class: "btn", onclick: () => app.go("scan", { patientId: p.id }) }, "📷 Scan prescription") : null,
       store.perms.includes("finance") ? h("button", { class: "btn", onclick: () => app.go("visit", { patientRecordId: p.id }) }, "+ Visit / fee only") : null,
       h("button", { class: "btn small", onclick: () => app.go("patientForm", { id: p.id }) }, "Edit details"),
     ),

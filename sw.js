@@ -2,7 +2,7 @@
    works with no network. Same-origin requests are served from cache first and
    refreshed in the background; bump VERSION on every release. No data is cached
    here — records live in IndexedDB. */
-const VERSION = "doctracker-v4.1.0";
+const VERSION = "doctracker-v4.2.0";
 const SHELL = [
   "./",
   "./index.html",
@@ -34,6 +34,9 @@ const SHELL = [
   "./js/reports.js",
   "./js/scan-store.js",
   "./js/store.js",
+  "./js/sync.js",
+  "./js/sync-gas.js",
+  "./js/sync-stores.js",
   "./js/ocr/abbreviations.js",
   "./js/ocr/claude.js",
   "./js/ocr/geometry.js",

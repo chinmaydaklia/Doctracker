@@ -8,6 +8,7 @@ import { h, add, clear, toast } from "./ui/dom.js";
 import { L, setHindi } from "./i18n.js";
 import { fmtDateTime } from "./dates.js";
 import { screens } from "./ui/screens.js";
+import { SheetSync, syncStatus } from "./sync.js";
 
 const MODE_KEY = "dt_mode";
 const TABS = [
@@ -134,7 +135,11 @@ export const app = {
       } else bk = h("span", { class: "chip ok", onclick: () => this.go("backup") }, "✓ Backed up");
       add(el, bk);
     }
-    add(el, h("span", { class: "chip mid", title: "Data lives only on this device. It is not synchronised between devices." }, "Local only"));
+    const sy = syncStatus(st);
+    if (!sy.connected) add(el, h("span", { class: "chip mid", title: "Data lives only on this device. Connect a Google Sheet in Backup & restore to share it between phones." }, "Local only"));
+    else if (sy.lastError) add(el, h("span", { class: "chip warn", onclick: () => this.allowed("backup") && this.go("backup"), title: sy.lastError }, "⚠ Sheet not synced"));
+    else if (sy.waiting || sy.full) add(el, h("span", { class: "chip mid", title: "Changes waiting to be sent to the Google Sheet" }, `☁ ${sy.waiting || ""} waiting`));
+    else add(el, h("span", { class: "chip ok", title: sy.lastSyncAt ? "Last synced with the Google Sheet " + fmtDateTime(sy.lastSyncAt) : "Google Sheet" }, "☁ Synced"));
     if (st.session) {
       add(el, h("span", { class: "chip mid", title: st.dek ? "Clinical records unlocked (encrypted on disk)" : "No access to clinical records" }, (st.dek ? "🔓 " : "") + st.session.name), h("button", { class: "chip lockbtn", onclick: () => this.lock("Locked.") }, "Lock"));
     }
@@ -142,6 +147,44 @@ export const app = {
 };
 
 const IDLE_CHECK_MS = 20000;
+const SYNC_EVERY_MS = 60000; // fetch other phones' changes while the app is open
+const SYNC_DEBOUNCE_MS = 2500; // send a change shortly after it is saved
+
+// Automatic Google Sheet sync: after each change, every minute while the app is open,
+// when the network comes back, when the app comes to the front, and after sign-in.
+function startAutoSync() {
+  const sync = app.sync;
+  let timer = null;
+  let hadKey = !!app.store.dek;
+  const run = () => {
+    timer = null;
+    if (!app.store.syncConnected || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+    sync
+      .syncNow()
+      .then(({ applied }) => {
+        // Show other phones' changes, unless a form is being filled in.
+        if (applied && !document.querySelector("[data-dirty='1']") && !document.querySelector(".modal-back")) app.render();
+        else app.renderStatus();
+      })
+      .catch((e) => {
+        console.warn("Sheet sync:", e.message);
+        app.renderStatus();
+      });
+  };
+  const soon = (ms = SYNC_DEBOUNCE_MS) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(run, ms);
+  };
+  app.store.onChange(() => {
+    const key = !!app.store.dek;
+    if ((key && !hadKey) || (!sync.running && Object.keys(app.store._syncQueue).length)) soon();
+    hadKey = key;
+  });
+  setInterval(() => !document.hidden && run(), SYNC_EVERY_MS);
+  window.addEventListener("online", () => soon(500));
+  document.addEventListener("visibilitychange", () => !document.hidden && soon(500));
+  soon(1000);
+}
 function lockMinutes() {
   return Number(app.store.settings.lockMinutes) || 10;
 }
@@ -158,6 +201,7 @@ async function boot() {
     setTimeout(() => toast("This browser blocked local storage (private mode?). Entries will NOT be kept.", "err"), 500);
   }
   app.store = await Store.open(adapter);
+  app.sync = new SheetSync(app.store);
   if (adapter.migration) app.migration = adapter.migration;
   setHindi(app.store.settings.showHindi);
   app.store.onChange(() => app.renderStatus());
@@ -202,6 +246,7 @@ async function boot() {
   app.current = { name: first ? "welcome" : screens[start] && !screens[start].needsParams ? start : "home", params: {} };
   history.replaceState(null, "", "#" + app.current.name);
   app.render();
+  startAutoSync();
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("Service worker not registered", e));

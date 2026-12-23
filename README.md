@@ -12,7 +12,9 @@ You can enter a whole OPD as a quick summary ("18 new, 9 follow-ups, ₹4,200 ca
 
 **Clinical records (optional):** patient profiles, consultations (complaints, vitals, examination, diagnoses, investigations with report uploads, prescriptions, advice, follow-up), signed and amendable consultation notes, and a longitudinal timeline per patient. They are encrypted on the device, with doctor / receptionist / staff accounts. They are linked to visits but never create or change fees.
 
-**Prescription scanner:** photograph or upload a handwritten prescription. AI reading (optional, cloud) or manual entry turns it into structured fields, which you review beside the image and approve one by one before anything enters the record. Medicines are never turned into a prescription.
+**Google Sheet sync:** connect a private Google Sheet you own, and it holds all your data in readable form (one tab per kind of record). Every entry is sent to the Sheet automatically, and every phone connected to the same Sheet picks up the others' entries, with no tapping. See [docs/SHEET-SYNC.md](docs/SHEET-SYNC.md).
+
+**Prescription scanner (off by default):** turn it on under **More → Preferences → Prescription scanner**. Turning it off hides it everywhere; nothing is deleted, and prescriptions already scanned stay in the records. When on, photograph or upload a handwritten prescription. AI reading (optional, cloud) or manual entry turns it into structured fields, which you review beside the image and approve one by one before anything enters the record. Medicines are never turned into a prescription.
 
 Design, database schema, calculation rules and test plan: [docs/DESIGN.md](docs/DESIGN.md). Clinical upgrade (migration, schema, security): [docs/CLINICAL.md](docs/CLINICAL.md). Prescription scanner: [docs/SCANNER.md](docs/SCANNER.md).
 
@@ -22,10 +24,11 @@ Design, database schema, calculation rules and test plan: [docs/DESIGN.md](docs/
 2. For each hospital, set its **agreement** under **Money → Hospitals** (salary, %, minimum guarantee, which revenue it applies to, settlement frequency).
 3. Daily: **Add → Quick session summary** or **Individual patient entry**.
 4. Monthly: **Money → Hospitals → New settlement period**. Check the calculation, enter the hospital's figure if your agreement uses one, finalise, and record the payment when it arrives.
-5. Clinical records: **More → Set up clinical records & sign-in**. Create your doctor account and write down the recovery code on paper. Then add receptionist or staff accounts under **More → Security & users**. Use **Patients** to register patients and **+ Consultation** to document a visit.
+5. Google Sheet: **More → Backup & restore → Google Sheet**. Follow the four steps on the first phone. On each other phone, paste the **Connect code** from the first phone and press **Join**.
+6. Clinical records: **More → Set up clinical records & sign-in**. Create your doctor account and write down the recovery code on paper. Then add receptionist or staff accounts under **More → Security & users**. Use **Patients** to register patients and **+ Consultation** to document a visit.
 6. **Back up** regularly (**More → Backup & restore**). The header warns when there are changes that are not backed up yet. Keep the backup file **off the phone** (Google Drive, email to yourself, a computer).
 
-> **Your data is stored only in this browser on this device.** It is not synchronised. To move to another phone, back up on the old one and restore on the new one. Clearing the browser's site data deletes it, so keep backups. Clinical records stay encrypted inside backups. Without the doctor password **or** the recovery code they cannot be opened by anyone, including you.
+> **Without Google Sheet sync, your data is stored only in this browser on this device.** To move to another phone, connect a Google Sheet, or back up on the old one and restore on the new one. Clearing the browser's site data deletes it, so keep backups. Clinical records stay encrypted inside backups. Without the doctor password **or** the recovery code they cannot be opened by anyone, including you.
 
 **Upgrading from the previous version:** nothing to do. On first start the app keeps a copy of your existing records on the device, adds the new storage, and asks you to make a fresh backup. Your financial data and reports are unchanged.
 
@@ -69,6 +72,7 @@ The previous single-page tracker is kept as [`legacy.html`](legacy.html). Its da
 | `js/store.js` | All validated and audited operations (one IndexedDB transaction each) |
 | `js/calc.js`, `js/reports.js`, `js/insights.js` | Pure financial calculations, reports, dashboard |
 | `js/db.js` | IndexedDB adapter (plus an in-memory adapter for tests) |
+| `js/sync.js`, `js/sync-gas.js`, `js/sync-stores.js` | Google Sheet sync: client, the Apps Script that runs in the Sheet, which records are synced |
 | `js/backup.js` | Full export with checksum, verification, restore with safety copy |
 | `js/legacy.js` | Import from the old tracker |
 | `js/demo.js` | Example locations and demo data (separate demo database) |
